@@ -32,45 +32,43 @@ def image_preview_path(ref: dict) -> Path | None:
         return None
 
 
-def _image_preview(ref: dict, index: int) -> str:
+def _image_preview(ref: dict, index: int, available_width: int) -> str:
     path = image_preview_path(ref)
     if path is None:
         return '<p style="color:#FBBF24;">Saved image unavailable. Capture it again to review the current view.</p>'
     with path.open("rb") as stream:
         header = stream.read(24)
     width, height = struct.unpack(">II", header[16:24])
-    shown_width = min(320, width)
+    shown_width = min(280, width, max(1, available_width))
     shown_height = max(1, round(height * shown_width / max(1, width)))
     timestamp = html.escape(str((ref.get("capture") or {}).get("captured_at") or ref.get("observed_at") or ""))
-    return (f'<p style="color:#94A3B8;font-size:12px;">Image evidence · {timestamp}</p>'
-            f'<p style="margin:6px 0;"><a href="image:{index}"><img src="{html.escape(path.as_uri(), quote=True)}" '
+    return (f'<p style="margin:8px 0 4px;"><a href="image:{index}"><img src="{html.escape(path.as_uri(), quote=True)}" '
             f'width="{shown_width}" height="{shown_height}" /></a></p>'
-            '<p style="color:#94A3B8;font-size:12px;">Saved capture · click to enlarge</p>')
+            f'<p style="margin:0 0 12px;color:#94A3B8;font-size:11px;">'
+            f'{_link(f"image:{index}", "Saved capture · enlarge")} · {timestamp}</p>')
 
 
 def _link(target: str, label: str) -> str:
     return f'<a href="{target}" style="color:#94A3B8;text-decoration:none;">{label}</a>'
 
 
-def _activity_group(entries: Sequence[dict[str, Any]], start: int, expanded: set, working: bool, reply_index: int | None = None) -> str:
-    tools = [(start + offset, entry) for offset, entry in enumerate(entries) if entry.get("role") == "TOOL"]
+def _activity_group(entries: Sequence[tuple[int, dict[str, Any]]], expanded: set, working: bool, reply_index: int | None = None) -> str:
+    tools = [(index, entry) for index, entry in entries if entry.get("role") == "TOOL"]
     failures = sum(str(entry.get("summary", "")).startswith(("Failed", "Rejected", "Cancelled")) for _, entry in tools)
     running = next((entry.get("summary", "") for _, entry in reversed(tools)
                     if str(entry.get("summary", "")).startswith(("Running", "Awaiting approval"))), "")
-    key = f"activity:{start}"
+    key = f"activity:{entries[0][0]}"
     opened = key in expanded
     title = "Processing" if working and (running or not tools) else "Processing history"
     count = f" · {len(tools)} operations" if tools else ""
     warning = f' <span style="color:#FBBF24;">· {failures} failed or stopped</span>' if failures else ""
-    body = (f'<p style="margin:0;color:#94A3B8;font-size:12px;">'
-            f'{_link(key, ("▾ " if opened else "▸ ") + title + count)}{warning}</p>')
-    if reply_index is not None:
-        body += '<p style="margin:4px 0 0;font-size:12px;">' + _link(f"reply:{reply_index}", "Read reply ↓") + '</p>'
+    jump = ' · ' + _link(f"reply:{reply_index}", "Read reply ↓") if reply_index is not None else ""
+    body = (f'<p style="margin:0;color:#94A3B8;font-size:11px;">'
+            f'{_link(key, ("▾ " if opened else "▸ ") + title + count)}{warning}{jump}</p>')
     if running:
         body += f'<p style="margin:5px 0 0;color:#CBD5E1;font-size:12px;">{html.escape(running)}</p>'
     if opened:
-        for offset, entry in enumerate(entries):
-            index = start + offset
+        for index, entry in entries:
             summary = str(entry.get("summary") or entry.get("text") or "").strip()
             if entry.get("role") == "TOOL":
                 state, separator, action = summary.partition(" · ")
@@ -86,7 +84,7 @@ def _activity_group(entries: Sequence[dict[str, Any]], start: int, expanded: set
                     body += f'<p style="margin:4px 0 12px;color:#94A3B8;font-size:12px;font-family:monospace;">{detail}</p>'
             else:
                 body += f'<p style="margin:7px 0;color:#94A3B8;font-size:12px;">{html.escape(summary)}</p>'
-    return '<div style="margin:6px 0 20px;">' + body + '</div>'
+    return '<div style="margin:6px 0 12px;">' + body + '</div>'
 
 
 def render_conversation(
@@ -95,40 +93,52 @@ def render_conversation(
     markdown: Callable[[str, str], str],
     *,
     working: bool = False,
+    image_width: int = 280,
 ) -> str:
-    """Render full replies, compact user requests and expandable operation groups."""
+    """Group operations within a user turn, preserving event indices and full replies."""
     blocks = []
-    index = 0
-    while index < len(entries):
-        entry = entries[index]
+    # One disclosure per user turn, even when images or interim replies separate
+    # tool results. Stored events and their links keep their original identities.
+    activity_groups = {}
+    start = 0
+    boundaries = [i for i, entry in enumerate(entries) if entry.get("role") == "ME" and i] + [len(entries)]
+    for end in boundaries:
+        activity = [(i, entries[i]) for i in range(start, end) if entries[i].get("role") in ACTIVITY_ROLES]
+        if activity:
+            replies = [i for i in range(activity[0][0] + 1, end) if entries[i].get("role") in {"AGENT", "PLAN"}]
+            activity_groups[activity[0][0]] = _activity_group(
+                activity, expanded, working and end == len(entries), replies[-1] if replies else None,
+            )
+        start = end
+    agent_label_shown = False
+    for index, entry in enumerate(entries):
         role = entry.get("role", "SYSTEM")
         if role in ACTIVITY_ROLES:
-            end = index + 1
-            while end < len(entries) and entries[end].get("role") in ACTIVITY_ROLES:
-                end += 1
-            reply_index = end if end < len(entries) and entries[end].get("role") in {"AGENT", "PLAN"} else None
-            blocks.append(_activity_group(entries[index:end], index, expanded, working and end == len(entries), reply_index))
-            index = end
+            blocks.append(activity_groups.get(index, ""))
             continue
         text = textwrap.dedent(str(entry.get("text") or "")).strip("\n")
         if role == "IMAGE":
-            blocks.append(_image_preview(entry.get("image") or {}, index))
+            blocks.append(_image_preview(entry.get("image") or {}, index, image_width))
         elif role == "ME":
+            agent_label_shown = False
             compact = len(text) > 280 or len(text.splitlines()) > 6
             shown = text if not compact or index in expanded else text[:160].rstrip() + "…"
             body = render_inline(shown).replace("\n", "<br/>")
             if compact:
                 body += '<br/>' + _link(f"entry:{index}", "Show less" if index in expanded else "Read full request")
-            blocks.append('<div style="margin:2px 0 18px;">'
+            blocks.append('<div style="margin:16px 0 14px;">'
                           '<p style="margin:0 0 6px;color:#94A3B8;font-size:12px;">You</p>'
-                          f'<p style="margin:0;color:#E2E8F0;font-size:13px;line-height:145%;">{body}</p></div>')
+                          f'<p style="margin:0;color:#DBEAFE;font-size:13px;font-weight:400;line-height:145%;">{body}</p></div>')
         else:
             label, color = {"AGENT": ("dMRI-Agent", "#E2E8F0"), "PLAN": ("Plan", "#93C5FD"),
                             "ERROR": ("Attention", "#FCA5A5")}.get(role, ("Notice", "#CBD5E1"))
-            blocks.append(f'<a name="message-{index}"></a><div style="margin:10px 0 22px;">'
-                          f'<p style="margin:0 0 9px;color:{color};font-size:12px;font-weight:600;">{label}</p>'
-                          + markdown(text, color) + '</div>')
-        index += 1
+            heading = "" if role == "AGENT" and agent_label_shown else (
+                f'<p style="margin:0 0 6px;color:{color};font-size:11px;font-weight:600;">{label}</p>'
+            )
+            if role == "AGENT":
+                agent_label_shown = True
+            blocks.append(f'<a name="message-{index}"></a><div style="margin:8px 0 16px;">'
+                          + heading + markdown(text, color) + '</div>')
     return "".join(blocks) or ('<p style="margin:18px 6px 8px;color:#E2E8F0;font-size:15px;">'
                                'What would you like to do with your data?</p>'
                                '<p style="margin:0 6px;color:#94A3B8;font-size:13px;">'

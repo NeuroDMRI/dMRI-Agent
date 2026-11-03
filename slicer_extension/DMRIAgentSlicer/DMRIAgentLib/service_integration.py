@@ -148,8 +148,8 @@ class ServiceWidgetMixin:
         self.settings_button = qt.QToolButton()
         self.settings_button.setFixedSize(28, 28)
         self.settings_button.setIconSize(qt.QSize(16, 16))
-        self.settings_button.setStyleSheet("QToolButton { background:#24334A; border:1px solid #475569; border-radius:6px; } QToolButton:hover { border-color:#38BDF8; }")
-        self.settings_button.setIcon(slicer.util.mainWindow().style().standardIcon(qt.QStyle.SP_FileDialogDetailedView))
+        self.settings_button.setStyleSheet("QToolButton { background:transparent; border:none; border-radius:5px; } QToolButton:hover { background:#24334A; }")
+        self.settings_button.setIcon(self._create_settings_icon())
         self.settings_button.setToolTip("Workspace and model settings")
         self.settings_button.setAccessibleName("Agent settings")
         self.settings_button.connect("clicked(bool)", self.on_service_settings)
@@ -229,6 +229,7 @@ class ServiceWidgetMixin:
         self.api_base_edit.text = self.runtime_manager.base_url
         snapshot = self.runtime_manager.snapshot()
         self._service_ready = snapshot.state == "ready"
+        self._service_status_text = snapshot.message
         if not self._service_ready:
             self._set_connection_state(False)
             self.activity_text_label.text = snapshot.message
@@ -328,10 +329,30 @@ class ServiceWidgetMixin:
         self._settings_dialog = dialog
         dialog.setWindowTitle("dMRI-Agent Settings")
         dialog.setMinimumWidth(520)
+        dialog.setStyleSheet("""
+            QDialog { background:#161E2B; }
+            QLabel { color:#CBD5E1; font-weight:400; }
+            QLineEdit, QComboBox {
+              background:#0F172A; color:#E2E8F0; border:1px solid #475569;
+              border-radius:5px; padding:6px;
+            }
+            QPushButton {
+              background:#243044; color:#CBD5E1; border:1px solid #475569;
+              border-radius:5px; padding:7px 12px;
+            }
+            QPushButton:hover { border-color:#60A5FA; }
+            QPushButton#SaveModelSettings { background:#2563EB; color:white; border:none; }
+            QPushButton:disabled, QPushButton#SaveModelSettings:disabled { background:#263247; color:#94A3B8; }
+        """)
         layout = qt.QFormLayout(dialog)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setHorizontalSpacing(14)
+        layout.setVerticalSpacing(12)
+        layout.setFieldGrowthPolicy(qt.QFormLayout.AllNonFixedFieldsGrow)
         self.settings_workspace_edit = qt.QLineEdit(str(self.runtime_manager.config.workspace or ""))
         self.settings_workspace_choose_button = qt.QPushButton("Choose...")
         row = qt.QHBoxLayout()
+        row.setSpacing(8)
         row.addWidget(self.settings_workspace_edit)
         row.addWidget(self.settings_workspace_choose_button)
         layout.addRow("Workspace", row)
@@ -359,6 +380,7 @@ class ServiceWidgetMixin:
         self.settings_fetch_models_button.setToolTip("Fetch models using the entered API key, or the saved key when left blank.")
         self.settings_fetch_models_button.connect("clicked(bool)", self._fetch_settings_models)
         row = qt.QHBoxLayout()
+        row.setSpacing(8)
         row.addWidget(self.settings_model_edit)
         row.addWidget(self.settings_fetch_models_button)
         layout.addRow("Model name", row)
@@ -371,6 +393,7 @@ class ServiceWidgetMixin:
         self.settings_status_label.setMinimumHeight(self.settings_status_label.fontMetrics().lineSpacing() * 2)
         layout.addRow(self.settings_status_label)
         self.settings_save_button = qt.QPushButton("Save && Test")
+        self.settings_save_button.setObjectName("SaveModelSettings")
         self.settings_save_button.connect("clicked(bool)", self._save_service_settings)
         selected = str(self.llm_mode_combo.itemData(self.llm_mode_combo.currentIndex) or "")
         self._fill_settings_model(selected)
@@ -379,7 +402,10 @@ class ServiceWidgetMixin:
             self.settings_model_edit.setEnabled(False)
             self.settings_fetch_models_button.setEnabled(False)
             self.settings_status_label.text = f"Testing {self._settings_test_label} connection…"
-        layout.addRow(self.settings_save_button)
+        actions = qt.QHBoxLayout()
+        actions.addStretch(1)
+        actions.addWidget(self.settings_save_button)
+        layout.addRow(actions)
         dialog.connect("finished(int)", self._close_service_settings)
         dialog.show()
 

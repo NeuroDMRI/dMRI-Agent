@@ -34,7 +34,7 @@ from DMRIAgentLib.scene_assets import (
 
 UI_FONT_FAMILY = "Noto Sans CJK SC"
 UI_FONT_STACK = (
-    "'Noto Sans CJK SC','Noto Sans CJK JP','WenQuanYi Micro Hei',"
+    "'Helvetica Neue','Segoe UI','Noto Sans CJK SC','Noto Sans CJK JP','WenQuanYi Micro Hei',"
     "'Microsoft YaHei','DejaVu Sans',sans-serif"
 )
 MONO_FONT_STACK = (
@@ -112,11 +112,14 @@ class DMRIAgentSlicer(ScriptedLoadableModule):
             manager.stop()
 
 class ChatWheelFilter(qt.QObject):
-    def __init__(self, transcript):
+    def __init__(self, transcript, reflow):
         super().__init__()
         self.transcript = transcript
+        self.reflow = reflow
 
     def eventFilter(self, watched, event):
+        if event.type() == qt.QEvent.Resize and event.size().width() != event.oldSize().width():
+            self.reflow()
         if event.type() != qt.QEvent.Wheel:
             return False
         scroll_bar = self.transcript.verticalScrollBar()
@@ -206,9 +209,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.chat_launcher_card = self._build_chat_launcher_card()
         self.connection_card = self._build_connection_card()
         self.session_controls = self._build_session_controls()
-        self.section_nav = self._build_section_nav()
         self.chat_card = self._build_chat_card()
-        self._chat_wheel_filter = ChatWheelFilter(self.transcript)
+        self._chat_wheel_filter = ChatWheelFilter(self.transcript, self._transcript_render_timer.start)
         for widget in (self.transcript, self.transcript.viewport()):
             widget.installEventFilter(self._chat_wheel_filter)
         self.workspace_card = self._build_workspace_card()
@@ -216,11 +218,11 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         slicer.app.connect("aboutToQuit()", self._remove_chat_event_filters)
 
         self.layout.addWidget(self.session_controls, 0)
-        self.layout.addWidget(self.section_nav, 0)
         self.layout.addWidget(self.chat_card, 0)
         self.layout.addWidget(self.chat_resize_handle, 0)
         self.layout.addWidget(self.workspace_card, 0)
         self.layout.addStretch(1)
+        self.layout.setSpacing(6)
         self.layout.setSizeConstraint(qt.QLayout.SetMinimumSize)
 
         self._status_timer = qt.QTimer()
@@ -237,7 +239,6 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.stop_button.connect("clicked(bool)", self.on_stop_session)
         self.reconnect_button.connect("clicked(bool)", self.on_reconnect_stream)
         self.send_button.connect("clicked(bool)", self.on_send_or_cancel)
-        # self.one_click_prompt_button.connect("clicked(bool)", self.on_send_one_click_prompt)
         self.open_chat_button.connect("clicked(bool)", self.show_chat_window)
         self.approve_button.connect("clicked(bool)", partial(self.on_approval, True))
         self.reject_button.connect("clicked(bool)", partial(self.on_approval, False))
@@ -301,339 +302,102 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             self._chat_resize_filter = None
 
     def _apply_styles(self):
-        stylesheet = """
-            QWidget {
-              font-family: "Noto Sans CJK SC", "Noto Sans CJK JP", "DejaVu Sans", sans-serif;
-            }
-            QGroupBox {
-              font-weight: 600;
-              border: 1px solid #D0D5DD;
-              border-radius: 12px;
-              margin-top: 12px;
-              padding: 10px;
-              background: #FFFFFF;
-            }
-            QGroupBox::title {
-              subcontrol-origin: margin;
-              left: 12px;
-              padding: 0 6px 0 6px;
-              color: #111827;
-            }
+        self.parent.setStyleSheet("""
+            QWidget { font-weight:400; }
             QPushButton {
-              background: #0F172A;
-              color: white;
-              border: none;
-              border-radius: 10px;
-              padding: 8px 14px;
-              font-weight: 600;
+              background:#2563EB; color:#FFFFFF; border:none;
+              border-radius:6px; padding:6px 10px;
             }
-            QPushButton:disabled {
-              background: #CBD5E1;
-              color: #475467;
-            }
+            QPushButton:hover { background:#1D4ED8; }
+            QPushButton:disabled { background:#263247; color:#94A3B8; }
             QPushButton#secondaryButton {
-              background: #F8FAFC;
-              color: #111827;
-              border: 1px solid #E2E8F0;
+              background:transparent; color:#CBD5E1; border:1px solid #475569;
             }
+            QPushButton#secondaryButton:hover { background:#243044; }
             QLineEdit, QPlainTextEdit, QTextBrowser, QTreeWidget {
-              border: 1px solid #D0D5DD;
-              border-radius: 12px;
-              background: #FFFFFF;
-              padding: 8px;
+              border:1px solid #CBD5E1; border-radius:6px;
+              background:#FFFFFF; color:#1E293B; padding:6px;
             }
-            QLabel#HeroTitle {
-              font-size: 22px;
-              font-weight: 700;
-              color: #111827;
-            }
-            QLabel#HeroSubtitle {
-              color: #667085;
-              font-size: 12px;
-            }
-            QLabel#MutedLabel {
-              color: #9CA3AF;
-              font-size: 12px;
-            }
-            QFrame#SectionNavFrame {
-              background: transparent;
-              border: none;
-            }
+            QLabel#HeroTitle { font-size:20px; font-weight:600; }
+            QLabel#HeroSubtitle, QLabel#MutedLabel { color:#94A3B8; font-size:12px; }
+            QLabel#StatusBadge { border-radius:4px; padding:4px 6px; }
             QFrame#ChatHeightHandle {
-              background: #CBD5E1;
-              margin: 3px 24px;
-              border-radius: 2px;
+              background:#475569; margin:3px 24px; border-radius:1px;
             }
-            QFrame#ChatHeightHandle:hover {
-              background: #94A3B8;
-            }
-            QPushButton#sectionNavButton {
-              background: #161B22;
-              color: #D1D5DB;
-              border: 1px solid #374151;
-              border-radius: 10px;
-              padding: 6px 12px;
-              font-weight: 600;
-              font-size: 11px;
-            }
-            QPushButton#sectionNavButton:hover {
-              color: #F9FAFB;
-              border-color: #D97706;
-            }
-            QLabel#StatusBadge {
-              border-radius: 12px;
-              padding: 5px 10px;
-              font-weight: 600;
-            }
-            QLabel#ApprovalBanner {
-              border-radius: 12px;
-              padding: 10px 12px;
-              background: #FFF8E8;
-              color: #7C5A00;
-              border: 1px solid #F8CC73;
-            }
-            QLabel#InputBadge {
-              border-radius: 12px;
-              padding: 8px 12px;
-              background: #F8FAFC;
-              color: #344054;
-              border: 1px solid #E2E8F0;
-              font-weight: 600;
-            }
-            QFrame#ChatTranscriptFrame,
-            QFrame#ChatComposerFrame,
-            QFrame#ChatApprovalFrame,
+            QFrame#ChatHeightHandle:hover { background:#60A5FA; }
             QFrame#ChatCardFrame {
-              background: #111827;
+              background:#111827; border:none; border-radius:8px;
             }
-            QFrame#ChatTranscriptFrame QLabel,
-            QFrame#ChatComposerFrame QLabel,
-            QFrame#ChatApprovalFrame QLabel,
-            QFrame#ChatCardFrame QLabel {
-              color: #E5E7EB;
-            }
-            QFrame#ChatCardFrame {
-              border: 1px solid #374151;
-              border-radius: 18px;
-              padding: 0;
-            }
-            QFrame#ChatTranscriptFrame QLabel#InputBadge,
-            QFrame#ChatComposerFrame QLabel#InputBadge,
-            QFrame#ChatApprovalFrame QLabel#InputBadge {
-              border-radius: 12px;
-              padding: 8px 12px;
-              background: #161B22;
-              color: #D1D5DB;
-              border: 1px solid #374151;
-              font-weight: 600;
-            }
-            QFrame#ChatHeaderFrame {
-              background: #F8FAFC;
-              border: 1px solid #E2E8F0;
-              border-radius: 16px;
-            }
-            QFrame#ChatToolbarFrame {
-              background: #111827;
-              border: 1px solid #374151;
-              border-radius: 16px;
-            }
-            QFrame#ChatTranscriptFrame {
-              background: transparent;
-              border: none;
-              border-radius: 0;
-            }
-            QFrame#ChatComposerFrame {
-              background: transparent;
-              border: none;
-              border-radius: 0;
-            }
+            QFrame#ChatCardFrame QLabel { color:#E2E8F0; }
+            QFrame#ChatTranscriptFrame, QFrame#ChatComposerFrame,
+            QFrame#ChatActivityFrame { background:transparent; border:none; }
             QFrame#ChatApprovalFrame {
-              background: #1E293B;
-              border: 1px solid #475569;
-              border-radius: 12px;
+              background:#1C2738; border:1px solid #B88B36; border-radius:6px;
             }
             QFrame#ChatApprovalFrame QLabel#ApprovalBanner {
-              padding: 0;
-              background: transparent;
-              color: #F8FAFC;
-              border: none;
-              font-size: 15px;
-              font-weight: 700;
+              background:transparent; color:#FDE68A; border:none;
+              padding:0; font-size:14px; font-weight:600;
             }
             QTextBrowser#ApprovalSummary {
-              background: transparent;
-              color: #F1F5F9;
-              border: none;
-              padding: 0;
-              font-size: 13px;
+              background:transparent; color:#E2E8F0; border:none; padding:0; font-size:13px;
             }
             QPlainTextEdit#ApprovalDetails {
-              background: #0F172A;
-              color: #E5E7EB;
-              border: 1px solid #374151;
-              border-radius: 8px;
-              font-family: "Noto Sans Mono CJK SC", "DejaVu Sans Mono", monospace;
+              background:#0F172A; color:#CBD5E1; border:1px solid #334155;
+              font-family:monospace;
             }
             QTextBrowser#ChatTranscriptView {
-              border: none;
-              border-radius: 0;
-              background: #111827;
-              color: #F3F4F6;
-              padding: 0;
-              font-family: "Noto Sans CJK SC", "Noto Sans CJK JP", "DejaVu Sans", sans-serif;
+              background:transparent; color:#E2E8F0; border:none; padding:0; font-weight:400;
             }
             QPlainTextEdit#ChatPromptEdit {
-              border: none;
-              border-radius: 0;
-              background: transparent;
-              color: #F3F4F6;
-              padding: 10px 8px 10px 10px;
-              font-family: "Noto Sans CJK SC", "Noto Sans CJK JP", "DejaVu Sans", sans-serif;
-            }
-            QPlainTextEdit#ChatPromptEdit[plainText=\"\"] {
-              color: #9CA3AF;
-            }
-            QFrame#ChatComposerFrame QPushButton,
-            QFrame#ChatApprovalFrame QPushButton {
-              background: #D97706;
-              color: #111827;
-              border: none;
-              border-radius: 10px;
-              padding: 8px 14px;
-              font-weight: 700;
-            }
-            QFrame#ChatComposerFrame QPushButton#secondaryButton,
-            QFrame#ChatApprovalFrame QPushButton#secondaryButton {
-              background: #111827;
-              color: #E5E7EB;
-              border: 1px solid #4B5563;
-            }
-            QFrame#ChatComposerFrame QCheckBox,
-            QFrame#ChatApprovalFrame QCheckBox {
-              color: #D1D5DB;
-            }
-            QFrame#ChatDivider {
-              background: #D1D5DB;
-              min-height: 1px;
-              max-height: 1px;
-              border: none;
+              background:transparent; color:#E2E8F0; border:none; padding:6px;
+              font-weight:400;
             }
             QFrame#ChatComposerShell {
-              background: #111827;
-              border: 1px solid #D1D5DB;
-              border-radius: 12px;
+              background:#182233; border:1px solid #475569; border-radius:8px;
             }
             QFrame#ChatComposerShell QPushButton {
-              background: #D97706;
-              color: #111827;
-              border: none;
-              border-radius: 18px;
-              padding: 0;
-              font-weight: 700;
+              background:#2563EB; border:none; border-radius:6px; padding:0;
             }
-            QFrame#ChatComposerShell QPushButton#secondaryButton {
-              background: transparent;
-              color: #D1D5DB;
-              border: 1px solid #4B5563;
-              border-radius: 10px;
-              padding: 0 10px;
-              min-height: 28px;
-              font-weight: 600;
+            QFrame#ChatComposerShell QPushButton:hover { background:#3B82F6; }
+            QFrame#ChatComposerShell QPushButton:disabled { background:#263247; }
+            QLabel#ChatActivityLive, QLabel#ChatActivityText {
+              color:#94A3B8; font-size:11px;
             }
-            QFrame#ChatComposerShell QPushButton:hover {
-              background: #F59E0B;
+            QTextBrowser#ChatTranscriptView QScrollBar:vertical,
+            QPlainTextEdit#ChatPromptEdit QScrollBar:vertical {
+              background:transparent; width:6px; margin:0;
             }
-            QFrame#ChatComposerShell QPushButton#secondaryButton:hover {
-              background: #1F2937;
-              border-color: #6B7280;
-              color: #F3F4F6;
+            QTextBrowser#ChatTranscriptView QScrollBar::handle:vertical,
+            QPlainTextEdit#ChatPromptEdit QScrollBar::handle:vertical {
+              background:#475569; min-height:24px; border-radius:3px;
             }
-            QFrame#ChatActivityFrame {
-              background: transparent;
-              border: none;
+            QTextBrowser#ChatTranscriptView QScrollBar::add-line:vertical,
+            QTextBrowser#ChatTranscriptView QScrollBar::sub-line:vertical,
+            QPlainTextEdit#ChatPromptEdit QScrollBar::add-line:vertical,
+            QPlainTextEdit#ChatPromptEdit QScrollBar::sub-line:vertical { height:0; }
+            QTextBrowser#ChatTranscriptView QScrollBar::add-page:vertical,
+            QTextBrowser#ChatTranscriptView QScrollBar::sub-page:vertical,
+            QPlainTextEdit#ChatPromptEdit QScrollBar::add-page:vertical,
+            QPlainTextEdit#ChatPromptEdit QScrollBar::sub-page:vertical { background:transparent; }
+            QWidget#WorkspaceCard QPushButton {
+              background:#243044; color:#E2E8F0; border:1px solid #475569;
             }
-            QLabel#ChatActivityLive {
-              color: #86EFAC;
-              font-size: 12px;
-              font-weight: 600;
+            QWidget#WorkspaceCard QPushButton:hover { background:#203D56; border-color:#60A5FA; }
+            QWidget#WorkspaceCard QLineEdit, QWidget#WorkspaceCard QComboBox,
+            QWidget#WorkspaceCard QTreeWidget, QWidget#WorkspaceCard QTextBrowser {
+              background:#182233; color:#CBD5E1; border:1px solid #334155;
+              border-radius:5px; padding:5px;
             }
-            QLabel#ChatActivityText {
-              color: #D1D5DB;
-              font-size: 12px;
-            }
-            QGroupBox#WorkspaceCard {
-              font-weight: 700;
-              border: 1px solid #D0D5DD;
-              border-radius: 18px;
-              margin-top: 18px;
-              padding: 16px;
-              background: #FCFCFD;
-              color: #101828;
-            }
-            QGroupBox#WorkspaceCard::title {
-              subcontrol-origin: margin;
-              left: 14px;
-              padding: 0 8px 0 8px;
-              color: #D97706;
-              font-size: 17px;
-              font-weight: 900;
-            }
-            QGroupBox#WorkspaceCard QLabel {
-              color: #101828;
-            }
-            QGroupBox#WorkspaceCard QLineEdit,
-            QGroupBox#WorkspaceCard QTextBrowser,
-            QGroupBox#WorkspaceCard QTreeWidget,
-            QGroupBox#WorkspaceCard QComboBox {
-              border: 1px solid #D0D5DD;
-              border-radius: 12px;
-              background: #FFFFFF;
-              color: #101828;
-              padding: 8px;
-            }
-            QGroupBox#WorkspaceCard QTreeWidget::item {
-              padding: 4px 0;
-            }
-            QGroupBox#WorkspaceCard QHeaderView::section {
-              background: #F8FAFC;
-              color: #344054;
-              border: none;
-              border-bottom: 1px solid #EAECF0;
-              padding: 6px 8px;
-              font-weight: 600;
-            }
-            QGroupBox#WorkspaceCard QPushButton {
-              background: #FFFFFF;
-              color: #101828;
-              border: 1px solid #D0D5DD;
-              border-radius: 10px;
-              padding: 8px 14px;
-              font-weight: 600;
-            }
-            QGroupBox#WorkspaceCard QPushButton:hover {
-              border-color: #D97706;
-              color: #101828;
-              background: #FFF7ED;
-            }
-            QGroupBox#WorkspaceCard QCheckBox {
-              color: #344054;
+            QWidget#WorkspaceCard QToolButton { color:#CBD5E1; border:none; background:transparent; }
+            QWidget#WorkspaceCard QTreeWidget::item { padding:3px 0; }
+            QWidget#WorkspaceCard QHeaderView::section {
+              background:#243044; color:#CBD5E1; border:none; padding:5px;
             }
             QComboBox#ModelProfileCombo::drop-down:disabled,
-            QComboBox#WorkspaceRootCombo::drop-down:disabled {
-              border: none;
-              width: 0px;
-            }
+            QComboBox#WorkspaceRootCombo::drop-down:disabled { border:none; width:0px; }
             QComboBox#ModelProfileCombo::down-arrow:disabled,
-            QComboBox#WorkspaceRootCombo::down-arrow:disabled {
-              image: none;
-              width: 0px;
-              height: 0px;
-            }
-            QComboBox#WorkspaceRootCombo:disabled {
-              color: #101828;
-            }
-            """
-        self.parent.setStyleSheet(stylesheet)
+            QComboBox#WorkspaceRootCombo::down-arrow:disabled { image:none; width:0px; height:0px; }
+        """)
 
     def _build_hero(self):
         frame = qt.QFrame()
@@ -647,55 +411,31 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         layout.addWidget(subtitle)
         return frame
 
-    def _build_section_nav(self):
-        frame = qt.QFrame()
-        frame.setObjectName("SectionNavFrame")
-        layout = qt.QHBoxLayout(frame)
-        layout.setContentsMargins(0, 0, 0, 6)
-        layout.setSpacing(8)
-        self.nav_chat_button = qt.QPushButton("Chat")
-        self.nav_files_button = qt.QPushButton("Files")
-        for button in (
-            self.nav_chat_button,
-            self.nav_files_button,
-        ):
-            button.setObjectName("sectionNavButton")
-            button.setCursor(qt.Qt.PointingHandCursor)
-            layout.addWidget(button, 0)
-        layout.addStretch(1)
-        self.nav_chat_button.connect(
-            "clicked(bool)", lambda _=False: self._scroll_to_widget(self.chat_card)
-        )
-        self.nav_files_button.connect(
-            "clicked(bool)", self._show_files
-        )
-        return frame
-
     def _build_session_controls(self):
         frame = qt.QFrame()
         frame.setObjectName("SessionControlsFrame")
         frame.setStyleSheet("""
-            QFrame#SessionControlsFrame { background:#111C2D; border:1px solid #334155; border-radius:12px; }
+            QFrame#SessionControlsFrame { background:#161E2B; border:none; border-radius:8px; }
             QFrame#SessionControlsFrame QLabel, QFrame#SessionControlsFrame QCheckBox { color:#CBD5E1; }
             QFrame#SessionControlsFrame QCheckBox::indicator { width:13px; height:13px;
               border:1px solid #64748B; border-radius:3px; background:#0F172A; }
             QFrame#SessionControlsFrame QCheckBox::indicator:checked { background:#0284C7; border-color:#38BDF8; }
             QComboBox#ModelProfileCombo { background:#0F172A; color:#E2E8F0; border:1px solid #475569;
-              border-radius:6px; padding:5px 8px; }
+              border-radius:5px; padding:4px 6px; }
             QToolButton#WorkModeButton { background:#162237; color:#CBD5E1; border:1px solid #334155;
-              border-radius:7px; padding:7px 10px; font-weight:600; }
-            QToolButton#WorkModeButton:checked { background:#123B55; color:#BAE6FD; border-color:#38BDF8; }
+              border-radius:5px; padding:5px 8px; font-size:12px; font-weight:400; }
+            QToolButton#WorkModeButton:checked { background:#203D56; color:#DBEAFE; border-color:#60A5FA; }
             QToolButton#WorkModeButton:hover { border-color:#38BDF8; }
             QToolButton#WorkModeButton:disabled { color:#64748B; border-color:#334155; }
         """)
         layout = qt.QVBoxLayout(frame)
-        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(8)
         self.model_controls_layout = qt.QHBoxLayout()
         self.model_controls_layout.setSpacing(8)
-        self.model_controls_layout.addWidget(qt.QLabel("Model"))
         self.llm_mode_combo = qt.QComboBox()
         self.llm_mode_combo.setObjectName("ModelProfileCombo")
+        self.llm_mode_combo.setAccessibleName("Model")
         self.llm_mode_combo.setToolTip(
             "Switch models while idle to start a new chat. Model selection is locked while a task is running."
         )
@@ -727,14 +467,9 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             self.work_mode_buttons[mode] = button
             mode_row.addWidget(button, 1)
         layout.addLayout(mode_row)
-        detail_row = qt.QHBoxLayout()
-        self.work_mode_hint = qt.QLabel()
-        self.work_mode_hint.setWordWrap(True)
-        self.work_mode_hint.setStyleSheet("color:#94A3B8;font-size:11px;")
-        self.work_mode_hint.setText("Direct Slicer assistance" if self._work_mode == "single" else "Batch processing")
-        detail_row.addWidget(self.work_mode_hint, 1)
-        detail_row.addWidget(self.auto_approve_box)
-        layout.addLayout(detail_row)
+        self.auto_approve_box.setToolTip("Automatically approve future operations in this chat.")
+        mode_row.addSpacing(4)
+        mode_row.addWidget(self.auto_approve_box)
         return frame
 
     def _on_work_mode_selected(self, mode):
@@ -743,13 +478,12 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             return
         self._work_mode = mode
         self.work_mode_buttons[mode].setChecked(True)
-        self.work_mode_hint.setText("Direct Slicer assistance" if mode == "single" else "Batch processing")
         slicer.app.userSettings().setValue("DMRIAgent/WorkMode", mode)
 
     def _build_chat_resize_handle(self):
         handle = qt.QFrame()
         handle.setObjectName("ChatHeightHandle")
-        handle.setFixedHeight(12)
+        handle.setFixedHeight(8)
         handle.setCursor(qt.Qt.SizeVerCursor)
         handle.setFocusPolicy(qt.Qt.StrongFocus)
         handle.setAccessibleName("Resize Chat height")
@@ -786,10 +520,6 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
                 return
             parent = parent.parentWidget()
 
-    def _show_files(self, *_args):
-        self.workspace_card.collapsed = False
-        self._scroll_to_widget(self.workspace_card)
-
     def _build_chat_launcher_card(self):
         box = qt.QGroupBox("Chat")
         layout = qt.QGridLayout(box)
@@ -815,8 +545,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         # overwrite its minimum during a later label/layout update and snap it
         # back to the content hint after the drag finishes.
         layout.setSizeConstraint(qt.QLayout.SetNoConstraint)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(12)
+        layout.setContentsMargins(10, 8, 10, 10)
+        layout.setSpacing(8)
         self.conversation_card = self._build_conversation_card()
         self.activity_card = self._build_activity_card()
         self.approval_card = self._build_approval_card()
@@ -824,12 +554,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         layout.addWidget(self.conversation_card)
         layout.addWidget(self.activity_card)
         layout.addWidget(self.approval_card)
-        divider = qt.QFrame()
-        divider.setObjectName("ChatDivider")
-        layout.addWidget(divider)
         layout.addWidget(self.prompt_card)
         layout.setStretch(0, 1)
-        layout.setStretch(4, 0)
         return box
 
     def _build_connection_card(self):
@@ -893,36 +619,37 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         box.setText("Files")
         box.setObjectName("WorkspaceCard")
         layout = qt.QGridLayout(box)
-        layout.setContentsMargins(16, 24, 16, 16)
-        layout.setHorizontalSpacing(12)
-        layout.setVerticalSpacing(12)
+        layout.setContentsMargins(10, 18, 10, 10)
+        layout.setHorizontalSpacing(6)
+        layout.setVerticalSpacing(8)
 
         self.workspace_root_combo = qt.QComboBox()
         self.workspace_root_combo.setObjectName("WorkspaceRootCombo")
-        self.workspace_root_combo.setToolTip("Use Choose... to change the workspace folder.")
+        self.workspace_root_combo.setToolTip("Use Folder… to change the workspace folder.")
+        self.workspace_root_combo.setAccessibleName("Workspace folder")
         self.workspace_root_combo.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
         self.workspace_root_combo.setSizeAdjustPolicy(qt.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.workspace_root_combo.setMinimumContentsLength(10)
-        self.choose_workspace_button = qt.QPushButton("Choose...")
+        self.workspace_root_combo.setMinimumContentsLength(8)
+        self.choose_workspace_button = qt.QPushButton("Folder…")
         self.choose_workspace_button.setObjectName("secondaryButton")
         self.choose_workspace_button.setToolTip(
             "Change the workspace used by Files and Settings. Changing it starts a new chat and keeps the scene and draft."
         )
-        self.refresh_tree_button = qt.QPushButton("Refresh Tree")
+        self.refresh_tree_button = qt.QPushButton("Refresh")
         self.refresh_tree_button.setObjectName("secondaryButton")
-        layout.addWidget(qt.QLabel("Workspace"), 0, 0)
         root_row = qt.QHBoxLayout()
+        root_row.setSpacing(6)
         root_row.addWidget(self.workspace_root_combo, 1)
         root_row.addWidget(self.choose_workspace_button)
-        layout.addLayout(root_row, 0, 1, 1, 2)
+        layout.addLayout(root_row, 0, 0, 1, 3)
         layout.addWidget(self.refresh_tree_button, 0, 3)
 
         self.workspace_search_edit = qt.QLineEdit()
         self.workspace_search_edit.setPlaceholderText(
             "Filter files"
         )
-        layout.addWidget(qt.QLabel("Filter"), 1, 0)
-        layout.addWidget(self.workspace_search_edit, 1, 1, 1, 3)
+        self.workspace_search_edit.setAccessibleName("Filter files")
+        layout.addWidget(self.workspace_search_edit, 1, 0, 1, 4)
 
         self.workspace_summary_label = qt.QLabel()
         self.workspace_summary_label.setWordWrap(True)
@@ -934,7 +661,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.workspace_tree.setHeaderLabels(["Name", "Type", "Subject", "Space", "Status"])
         self.workspace_tree.setMinimumHeight(220)
         self.workspace_tree.header().setStretchLastSection(False)
-        self.workspace_tree.header().setSectionResizeMode(0, qt.QHeaderView.Stretch)
+        self.workspace_tree.header().setSectionResizeMode(0, qt.QHeaderView.Interactive)
+        self.workspace_tree.setColumnWidth(0, 180)
         for column in (1, 2, 3, 4):
             self.workspace_tree.header().setSectionResizeMode(
                 column, qt.QHeaderView.ResizeToContents
@@ -956,7 +684,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
 
         file_button_row = qt.QHBoxLayout()
         self.load_file_button = qt.QPushButton("Load")
-        self.insert_file_context_button = qt.QPushButton("Insert into Prompt")
+        self.insert_file_context_button = qt.QPushButton("Use in chat")
         self.insert_file_context_button.setObjectName("secondaryButton")
         file_button_row.addWidget(self.load_file_button)
         file_button_row.addWidget(self.insert_file_context_button)
@@ -980,8 +708,9 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         transcript_font = qt.QFont()
         transcript_font.setFamily(UI_FONT_FAMILY)
         transcript_font.setPointSize(10)
+        transcript_font.setWeight(qt.QFont.Normal)
         self.transcript.setFont(transcript_font)
-        self.transcript.document.setDocumentMargin(10)
+        self.transcript.document.setDocumentMargin(4)
         self.transcript.setOpenExternalLinks(False)
         self.transcript.setOpenLinks(False)
         self.transcript.connect("anchorClicked(QUrl)", self._on_transcript_link_clicked)
@@ -1000,14 +729,13 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         layout = qt.QHBoxLayout(box)
         layout.setContentsMargins(4, 0, 4, 0)
         layout.setSpacing(8)
-        self.activity_live_label = qt.QLabel("● live")
+        self.activity_live_label = qt.QLabel("●")
         self.activity_live_label.setObjectName("ChatActivityLive")
-        self.activity_text_label = qt.QLabel("ready")
+        self.activity_text_label = qt.QLabel("Ready")
         self.activity_text_label.setObjectName("ChatActivityText")
-        self.activity_text_label.setAlignment(qt.Qt.AlignRight | qt.Qt.AlignVCenter)
+        self.activity_text_label.setWordWrap(True)
         layout.addWidget(self.activity_live_label, 0)
-        layout.addStretch(1)
-        layout.addWidget(self.activity_text_label, 0)
+        layout.addWidget(self.activity_text_label, 1)
         return box
 
     def _build_approval_card(self):
@@ -1016,8 +744,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         box.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Minimum)
         layout = qt.QVBoxLayout(box)
         layout.setSizeConstraint(qt.QLayout.SetMinimumSize)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
         self.approval_label = qt.QLabel()
         self.approval_label.setObjectName("ApprovalBanner")
         self.approval_label.setWordWrap(True)
@@ -1064,73 +792,89 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         shell = qt.QFrame()
         shell.setObjectName("ChatComposerShell")
         shell_layout = qt.QHBoxLayout(shell)
-        shell_layout.setContentsMargins(2, 2, 8, 2)
+        shell_layout.setContentsMargins(2, 2, 8, 6)
         shell_layout.setSpacing(6)
         self.prompt_edit = qt.QPlainTextEdit()
         self.prompt_edit.setObjectName("ChatPromptEdit")
         prompt_font = qt.QFont()
         prompt_font.setFamily(UI_FONT_FAMILY)
         prompt_font.setPointSize(10)
+        prompt_font.setWeight(qt.QFont.Normal)
         self.prompt_edit.setFont(prompt_font)
-        self.prompt_edit.setFixedHeight(76)
+        self.prompt_edit.setFixedHeight(52)
         self.prompt_edit.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
+        self.prompt_edit.setHorizontalScrollBarPolicy(qt.Qt.ScrollBarAlwaysOff)
+        self.prompt_edit.connect("textChanged()", self._resize_prompt)
+        self.prompt_edit.document().documentLayout().connect("documentSizeChanged(QSizeF)", self._resize_prompt)
         self.prompt_edit.setPlaceholderText(
             "Ask dMRI-Agent"
         )
         shell_layout.addWidget(self.prompt_edit, 1)
-        # self.one_click_prompt_button = qt.QPushButton("Inject & Send")
-        # self.one_click_prompt_button.setObjectName("secondaryButton")
-        # self.one_click_prompt_button.setCursor(qt.Qt.PointingHandCursor)
-        # self.one_click_prompt_button.setFixedHeight(30)
-        # self.one_click_prompt_button.setToolTip(
-        #     "Send a pre-configured test prompt. "
-        # )
-        # shell_layout.addWidget(self.one_click_prompt_button, 0, qt.Qt.AlignVCenter)
         self.send_button = qt.QPushButton("")
         self.send_button.setEnabled(True)
         self.send_button.setCursor(qt.Qt.PointingHandCursor)
-        self.send_button.setFixedSize(40, 40)
+        self.send_button.setFixedSize(30, 30)
         self.send_button.setToolTip("Send")
         self.send_button.setIcon(self._create_send_icon())
-        self.send_button.setIconSize(qt.QSize(22, 22))
+        self.send_button.setIconSize(qt.QSize(20, 20))
         self.send_button.setAccessibleName("Send message")
-        shell_layout.addWidget(self.send_button, 0, qt.Qt.AlignRight | qt.Qt.AlignVCenter)
+        shell_layout.addWidget(self.send_button, 0, qt.Qt.AlignRight | qt.Qt.AlignBottom)
         layout.addWidget(shell)
         return box
 
+    def _resize_prompt(self, *_args):
+        # QPlainTextDocumentLayout reports visual line count, including wraps.
+        lines = self.prompt_edit.document().documentLayout().documentSize().height()
+        height = max(52, min(132, round(lines * self.prompt_edit.fontMetrics().lineSpacing() + 20)))
+        if int(self.prompt_edit.height) != height:
+            self.prompt_edit.setFixedHeight(height)
+            if hasattr(self, "chat_card"):
+                self._apply_chat_height()
+
     def _create_send_icon(self):
         size = 24
-        pixmap = qt.QPixmap(size, size)
+        pixmap = qt.QPixmap(size * 2, size * 2)
+        pixmap.setDevicePixelRatio(2.0)
         pixmap.fill(qt.Qt.transparent)
         painter = qt.QPainter(pixmap)
         painter.setRenderHint(qt.QPainter.Antialiasing, True)
-        pen = qt.QPen(qt.QColor("#111827"))
+        pen = qt.QPen(qt.QColor("#FFFFFF"))
         pen.setWidthF(1.8)
         pen.setCapStyle(qt.Qt.RoundCap)
         pen.setJoinStyle(qt.Qt.RoundJoin)
         painter.setPen(pen)
-        painter.drawLine(qt.QPointF(6.0, 4.0), qt.QPointF(14.0, 12.0))
-        plane = qt.QPolygonF(
-            [
-                qt.QPointF(6.0, 4.0),
-                qt.QPointF(11.0, 18.0),
-                qt.QPointF(14.0, 12.0),
-                qt.QPointF(20.0, 9.0),
-                qt.QPointF(6.0, 4.0),
-            ]
-        )
-        painter.drawPolyline(plane)
+        painter.drawLine(qt.QPointF(12.0, 18.0), qt.QPointF(12.0, 6.0))
+        painter.drawLine(qt.QPointF(6.0, 12.0), qt.QPointF(12.0, 6.0))
+        painter.drawLine(qt.QPointF(18.0, 12.0), qt.QPointF(12.0, 6.0))
         painter.end()
         return qt.QIcon(pixmap)
 
     def _create_stop_icon(self):
-        pixmap = qt.QPixmap(24, 24)
+        pixmap = qt.QPixmap(48, 48)
+        pixmap.setDevicePixelRatio(2.0)
         pixmap.fill(qt.Qt.transparent)
         painter = qt.QPainter(pixmap)
         painter.setRenderHint(qt.QPainter.Antialiasing, True)
         painter.setPen(qt.Qt.NoPen)
-        painter.setBrush(qt.QColor("#111827"))
+        painter.setBrush(qt.QColor("#FFFFFF"))
         painter.drawRoundedRect(qt.QRectF(5.0, 5.0, 14.0, 14.0), 2.0, 2.0)
+        painter.end()
+        return qt.QIcon(pixmap)
+
+    def _create_settings_icon(self):
+        pixmap = qt.QPixmap(48, 48)
+        pixmap.setDevicePixelRatio(2.0)
+        pixmap.fill(qt.Qt.transparent)
+        painter = qt.QPainter(pixmap)
+        painter.setRenderHint(qt.QPainter.Antialiasing, True)
+        pen = qt.QPen(qt.QColor("#CBD5E1"))
+        pen.setWidthF(1.6)
+        pen.setCapStyle(qt.Qt.RoundCap)
+        painter.setPen(pen)
+        painter.setBrush(qt.QColor("#161E2B"))
+        for y, x in ((6, 9), (12, 16), (18, 8)):
+            painter.drawLine(qt.QPointF(4, y), qt.QPointF(20, y))
+            painter.drawEllipse(qt.QPointF(x, y), 2.2, 2.2)
         painter.end()
         return qt.QIcon(pixmap)
 
@@ -1157,6 +901,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
 
 
     def show_chat_window(self, _checked: bool = False, focus_prompt: bool = False):
+        self._scroll_to_widget(self.prompt_card)
         if focus_prompt:
             self.prompt_edit.setFocus()
 
@@ -1224,51 +969,30 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             return
         self._update_composer_action()
         dots = "." * self._activity_frame
-        if self.logic.session is None:
-            live_text = "○ offline"
-            live_color = "#9CA3AF"
-            status_text = "idle"
-            status_color = "#9CA3AF"
-        elif self._cancel_pending:
-            live_text = "● live"
-            live_color = "#86EFAC"
-            status_text = "stopping"
-            status_color = "#D97706"
+        color = "#94A3B8"
+        if self._cancel_pending:
+            status = "Stopping…"
         elif self.pending_approval is not None:
-            live_text = "● live"
-            live_color = "#86EFAC"
-            status_text = f"approval pending{dots}"
-            status_color = "#D97706"
-        elif self.current_stream_index is not None:
-            live_text = "● live"
-            live_color = "#86EFAC"
-            status_text = f"streaming{dots}"
-            status_color = "#D97706"
-        elif self._awaiting_response:
-            live_text = "● live"
-            live_color = "#86EFAC"
-            status_text = f"thinking{dots}"
-            status_color = "#D97706"
+            status, color = "Approval needed", "#FBBF24"
         elif self._last_error_text:
-            live_text = "● live"
-            live_color = "#FCA5A5"
-            status_text = "error"
-            status_color = "#FCA5A5"
+            status, color = "Needs attention", "#FCA5A5"
+        elif not getattr(self, "_service_ready", True):
+            status = getattr(self, "_service_status_text", "Starting service…")
+        elif not getattr(self, "_model_ready", True):
+            status, color = "Configure this model in Settings", "#FBBF24"
+        elif self.connection_badge.text != "Bridge reachable":
+            status = "Reconnecting…" if self.logic.session is not None else "Offline"
+        elif self.current_stream_index is not None:
+            status, color = f"Replying{dots}", "#93C5FD"
+        elif self._awaiting_response:
+            status, color = f"Working{dots}", "#93C5FD"
         else:
-            live_text = "● live"
-            live_color = "#86EFAC"
-            status_text = "ready"
-            status_color = "#D1D5DB"
-        if self.auto_approve_box.checked:
-            status_text = f"{status_text} · auto"
-        self.activity_live_label.text = live_text
-        self.activity_live_label.setStyleSheet(
-            f"color:{live_color};font-size:12px;font-weight:600;"
-        )
-        self.activity_text_label.text = status_text
-        self.activity_text_label.setStyleSheet(
-            "color:#D97706;font-size:12px;font-weight:600;"
-        )
+            status = "Ready"
+        self.activity_live_label.text = "○" if status == "Offline" else "●"
+        self.activity_live_label.setStyleSheet(f"color:{color};font-size:10px;")
+        self.activity_text_label.text = status
+        self.activity_text_label.setToolTip(self._last_error_text or status)
+        self.activity_text_label.setStyleSheet(f"color:{color};font-size:11px;font-weight:400;")
 
     def _refresh_runtime_status(self):
         bridge_ok = False
@@ -1447,14 +1171,6 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._set_stream_status("Reconnected", "#EEF2FF", "#312E81", "#C7D2FE")
         self._render_runtime_status()
         self.render_transcript()
-
-    # def on_send_one_click_prompt(self):
-    #     prompt = (self.one_click_prompt or "").strip()
-    #     if not prompt:
-    #         slicer.util.infoDisplay("No one-click test prompt configured.")
-    #         return
-    #     self.prompt_edit.setPlainText(prompt)
-    #     self.on_send_message()
 
     def on_send_or_cancel(self):
         if self._awaiting_response or self.pending_approval is not None:
@@ -1924,16 +1640,16 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             if value in ("", None):
                 continue
             rows.append(
-                f"<tr><td style='padding:2px 8px 2px 0;color:#667085;vertical-align:top;'>{html.escape(str(key))}</td>"
-                f"<td style='padding:2px 0;color:#101828;'>{html.escape(str(value))}</td></tr>"
+                f"<tr><td style='padding:2px 8px 2px 0;color:#94A3B8;vertical-align:top;'>{html.escape(str(key))}</td>"
+                f"<td style='padding:2px 0;color:#CBD5E1;'>{html.escape(str(value))}</td></tr>"
             )
         if not rows:
             rows.append(
-                "<tr><td colspan='2' style='color:#667085;'>No structured metadata available.</td></tr>"
+                "<tr><td colspan='2' style='color:#94A3B8;'>No structured metadata available.</td></tr>"
             )
         return (
-            f"<div style=\"font-family:{UI_FONT_STACK};color:#101828;\">"
-            f"<b style='color:#D97706;'>{html.escape(title)}</b><br><table style='margin-top:6px;'>"
+            f"<div style=\"font-family:{UI_FONT_STACK};color:#CBD5E1;\">"
+            f"<b style='color:#93C5FD;'>{html.escape(title)}</b><br><table style='margin-top:6px;'>"
             + "".join(rows)
             + "</table></div>"
         )
@@ -1945,20 +1661,20 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         body = render_markdown_fragment(clean)
         return (
             f"<div lang='zh-CN' style=\"font-family:{UI_FONT_STACK};color:{color};"
-            "font-size:13px;line-height:150%;\">"
+            "font-size:13px;font-weight:400;line-height:145%;\">"
             "<style>"
             "p { margin:0 0 9px 0; }"
-            "li { margin:0 0 5px 0; }"
-            "ul, ol { margin:0 0 10px 22px; padding-left:8px; }"
-            "blockquote { margin:8px 0; padding:7px 10px; border-left:3px solid #D97706; color:#D1D5DB; }"
+            "li { margin:0 0 4px 0; }"
+            "ul, ol { margin:0 0 9px 16px; padding-left:4px; }"
+            "blockquote { margin:8px 0; padding:7px 10px; border-left:2px solid #60A5FA; color:#D1D5DB; }"
             "hr { color:#4B5563; background:#4B5563; height:1px; border:0; margin:10px 0; }"
             f"pre, code {{ font-family:{MONO_FONT_STACK}; }}"
             "pre { white-space:pre-wrap; background:#0F172A; color:#F3F4F6; padding:10px; border:1px solid #374151; }"
-            "code { background:#0F172A; color:#FDE68A; padding:1px 4px; }"
-            "h1, h2, h3, h4, h5, h6 { color:#F1F5F9; margin:15px 0 7px 0; font-weight:700; }"
-            "h1 { font-size:17px; } h2 { font-size:15px; } h3 { font-size:14px; }"
-            "h4, h5, h6 { font-size:14px; }"
-            "a { color:#93C5FD; } strong { color:#F9FAFB; }"
+            "code { background:#0F172A; color:#BFDBFE; padding:1px 3px; }"
+            "h1, h2, h3, h4, h5, h6 { color:#F1F5F9; margin:12px 0 6px 0; font-weight:600; }"
+            "h1 { font-size:16px; } h2 { font-size:14px; } h3 { font-size:13px; }"
+            "h4, h5, h6 { font-size:13px; }"
+            "a { color:#93C5FD; } strong { color:#F1F5F9; font-weight:600; }"
             "</style>"
             f"{body}</div>"
         )
@@ -2318,6 +2034,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.render_transcript()
 
     def render_transcript(self):
+        if self.pending_approval is not None:
+            self._update_approval_layout()
         scroll_bar = self.transcript.verticalScrollBar()
         old_value = scroll_bar.value
         old_maximum = scroll_bar.maximum
@@ -2328,10 +2046,11 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         was_at_bottom = self._transcript_scroll_pending or old_maximum - old_value <= 32
         body = render_conversation(
             self.transcript_entries, self._expanded_entries, self._markdown_to_html_fragment,
-            working=bool(self._awaiting_response),
+            working=bool(self._awaiting_response or self.pending_approval),
+            image_width=max(80, int(self.transcript.viewport().width) - 16),
         )
         self.transcript.setHtml(
-            f"<div lang='zh-CN' style=\"font-family:{UI_FONT_STACK};background:#111827;\">"
+            f"<div lang='zh-CN' style=\"font-family:{UI_FONT_STACK};font-weight:400;background:#111827;\">"
             + body + "</div>"
         )
         self._transcript_render_revision += 1
@@ -2491,6 +2210,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.approval_details_edit.setVisible(expanded)
         self.approval_details_button.text = "Hide technical details" if expanded else "View technical details"
         self._update_approval_layout()
+        if self.approval_card.isVisible():
+            qt.QTimer.singleShot(0, lambda: self._scroll_to_widget(self.approval_card))
 
     def _update_approval_layout(self):
         # Slicer's module scroll area can retain the collapsed minimum height.
@@ -2502,6 +2223,11 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         hint = hint() if callable(hint) else hint
         height = hint.height
         height = height() if callable(height) else height
+        # Wrapped explanatory labels need more height in a narrow side panel.
+        # minimumSizeHint alone omits this and can overlap the details button.
+        layout = self.approval_card.layout()
+        if layout.hasHeightForWidth():
+            height = max(height, layout.totalHeightForWidth(int(self.approval_card.width)))
         self.approval_card.setMinimumHeight(max(0, int(height)))
         self.approval_card.updateGeometry()
         self._apply_chat_height()
@@ -2519,6 +2245,9 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.reject_button.setEnabled(enabled)
         self.approval_card.setVisible(enabled)
         self._update_approval_layout()
+        self._render_chat_activity()
+        if enabled:
+            qt.QTimer.singleShot(0, lambda: self._scroll_to_widget(self.approval_card))
 
 
 class DMRIAgentSlicerLogic(ServiceSlicerLogic, ScriptedLoadableModuleLogic):
