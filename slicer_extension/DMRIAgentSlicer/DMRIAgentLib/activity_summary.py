@@ -148,6 +148,8 @@ def tool_review(name: str, args: Any) -> tuple[str, str]:
             rows.append(("Task", instruction or "Run the proposed processing stage"))
         rows.append(("Execution", "The processing agent may run multiple tools for this stage."))
     else:
+        if name == "view_image":
+            rows.append(("Image sharing", "Send this image or crop to the currently selected model for visual review."))
         if name == "mcp_slicer_execute_python_code":
             rows.extend(_python_scene_review(str(args.get("code") or args.get("python_code") or "")))
         if name == "run_slicer_module":
@@ -227,6 +229,8 @@ def tool_activity(name: str, args: Any) -> str:
         return "Checking the Slicer scene"
     if name == "mcp_slicer_capture_screenshot":
         return "Capturing a Slicer screenshot"
+    if name == "view_image":
+        return "Preparing an image for visual review"
     if name == "mcp_slicer_execute_python_code":
         return "Updating the Slicer scene"
     return f"Using {name}"

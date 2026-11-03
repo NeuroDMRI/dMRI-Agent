@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import platform as system_platform
 from backend.platform import IS_WINDOWS
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Iterable, List, Optional
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from backend.image_observations import image_memory, image_refs, active_image_occurrences, archive_image_messages
 from langchain_openai import ChatOpenAI
 
 from backend.model_config import DEFAULT_CONTEXT_WINDOW_TOKENS
@@ -58,6 +60,8 @@ Retention policy (mandatory):
   exact next action.
 - Never turn an unverified claim into a fact. Use "unknown" or "not recorded"
   when evidence is absent.
+- Preserve recorded visual observations and relevant image paths, not pixel data.
+  Image references alone do not prove inspection. Do not invent visual findings.
 
 Discard policy (mandatory):
 - Omit raw shell output, repeated polling text, duplicate stack traces, verbose
@@ -109,13 +113,19 @@ def token_limit_for_model(model: str) -> int:
 
 
 def estimate_tokens(messages: Iterable[BaseMessage], llm: Optional[ChatOpenAI]) -> int:
+    messages = list(messages)
+    image_tokens = len(active_image_occurrences(messages)) * 1200
+    # Offloaded images still contribute a small textual reference at the wire boundary.
+    image_tokens += sum(20 + len(json.dumps({key: ref.get(key) for key in (
+        "asset_id", "original_path", "observed_at", "crop")}, ensure_ascii=True)) // 4
+        for msg in messages for ref in image_refs(msg))
     if llm and hasattr(llm, "get_num_tokens_from_messages"):
         try:
-            return int(llm.get_num_tokens_from_messages(list(messages)))
+            return int(llm.get_num_tokens_from_messages(messages)) + image_tokens
         except Exception:  # noqa: BLE001
             pass
     text = "".join(f"{msg.type}:{getattr(msg, 'content', '')}\n" for msg in messages)
-    return max(1, len(text) // 4)
+    return max(1, len(text) // 4) + image_tokens
 
 
 def is_context_window_error(exc: Exception) -> bool:
@@ -151,6 +161,8 @@ def _collect_recent_user_messages(
     remaining = max_tokens
     for msg in reversed(history):
         if not isinstance(msg, HumanMessage):
+            continue
+        if msg.additional_kwargs.get("dmri_observation"):
             continue
         text = str(getattr(msg, "content", "") or "").strip()
         if not text:
@@ -396,7 +408,7 @@ def compress_history(
         )
         summary_messages = [
             SystemMessage(content=COMPRESSION_PROMPT),
-            *history,
+            *archive_image_messages(history),
             HumanMessage(content=request),
         ]
         summary_response = llm.invoke(summary_messages)
@@ -445,6 +457,7 @@ def compress_history(
             )
         )
     )
+    new_history.extend(image_memory(history))
     new_tokens = estimate_tokens(new_history, llm)
     if new_tokens > original_tokens:
         return CompressionResult(

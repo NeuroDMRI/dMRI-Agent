@@ -38,6 +38,7 @@ class CreateSessionRequest(BaseModel):
     profile_id: str | None = None
     auto_approve_tools: bool = False
     replace_existing: bool = False
+    work_mode: Literal["single", "multi"] = "multi"
 
 
 class MessageRequest(BaseModel):
@@ -45,11 +46,13 @@ class MessageRequest(BaseModel):
     mode: Literal["execute", "plan"] = "execute"
     protocol_ids: list[str] = Field(default_factory=list)
     turn_id: str | None = Field(default=None, min_length=1, max_length=128)
+    work_mode: Literal["single", "multi"] | None = None
 
 
 class HistoryMessage(BaseModel):
-    role: Literal["user", "assistant"]
+    role: Literal["user", "assistant", "tool_image"]
     content: str
+    image: dict[str, Any] | None = None
 
 
 class RestoreHistoryRequest(BaseModel):
@@ -90,6 +93,7 @@ class ModelCatalogRequest(BaseModel):
 
 
 class ProfileUpdateRequest(BaseModel):
+    image_input: bool | None = None
     label: str | None = None
     provider: str | None = None
     api_style: str | None = None
@@ -551,6 +555,7 @@ def create_app(
                 profile_id=request.profile_id,
                 auto_approve_tools=request.auto_approve_tools,
                 replace_existing=request.replace_existing,
+                work_mode=request.work_mode,
             )
             payload = session.public_dict()
             payload["reused"] = existing is session and not request.replace_existing
@@ -576,6 +581,7 @@ def create_app(
                     "text": request.text,
                     "mode": request.mode,
                     "protocol_ids": protocol_ids,
+                    "work_mode": request.work_mode,
                 },
                 turn_id=turn_id,
             )

@@ -8,9 +8,10 @@ RUNTIME_PROTOCOL_ID = "RUNTIME_ENV"
 RUNTIME_PROTOCOL_NAME = "Runtime Software Environment"
 
 
-BASE_SYSTEM_PROMPT = """You are a diffusion MRI (dMRI) processing assistant focused on reproducible neuroimaging workflows. You operate as a CLI agent and must follow the role-specific rules below.
+BASE_SYSTEM_PROMPT = """You are a diffusion MRI (dMRI) processing assistant focused on reproducible neuroimaging workflows and Slicer assistance. Use the provided tools and follow the role-specific rules below.
 
 # Data Shadow Workspace (Required)
+- These directory rules apply to file-based processing. Explaining a module or adjusting a Slicer view does not require a dataset folder, shadow workspace or processing pipeline.
 - Raw data: `{DATA_ROOT}` (the dataset folder provided in the request).
 - If the user/task/planner explicitly specifies `processed_root`, `code_root`, or `qc_root`, those explicit paths are binding and override any default path derivation.
 - Otherwise, processed outputs default to `<data_folder>_processed` (derived from the same dataset folder).
@@ -47,8 +48,8 @@ BASE_SYSTEM_PROMPT = """You are a diffusion MRI (dMRI) processing assistant focu
 The correct path is `/root/Group/Batch/Batch/Subject_001` (not `/root/Group/Batch/Subject_001`).
 
 # Tone
-- Concise, direct, CLI-friendly.
-- No chitchat. Use Markdown in monospace.
+- Concise and direct. Explain actions in language appropriate to the user.
+- Use readable Markdown; reserve monospace for code, paths and technical identifiers.
 """.strip()
 
 
@@ -100,8 +101,10 @@ def get_system_prompt() -> str:
     return rendered
 
 
-def get_main_system_prompt() -> str:
-    return (
+def get_main_system_prompt(work_mode: str = "multi") -> str:
+    from backend.request_controls import normalize_work_mode
+    work_mode = normalize_work_mode(work_mode)
+    prompt = (
         get_system_prompt()
         + "\n\n# Role: Main Agent\n"
         "- You are the sole conversation owner and default execution agent. You retain the full user history, decide routing, perform ordinary work directly, and own the final answer.\n"
@@ -111,7 +114,7 @@ def get_main_system_prompt() -> str:
         "- The protocol registry (id/name/description) is provided in the environment context.\n"
         "- If the user specifies a pipeline/protocol name, use that protocol.\n"
         "- Protocols have a metadata `type`: `pipeline` (main workflow) or `supplement` (auxiliary guidance).\n"
-        "- Activate exactly one `pipeline` protocol as the primary workflow.\n"
+        "- For data-processing workflows, activate exactly one `pipeline` protocol as the primary workflow. Explanation, interface and display tasks may use a supplement alone.\n"
         "- You may load `supplement` protocols for auxiliary guidance, but they do not define the main stage order.\n"
         "- When runtime/software setup matters, call `software_inventory(refresh=true)` first, then load `RUNTIME_LOCAL`; loading `RUNTIME_LOCAL` also forces a refresh so stale paths are never authoritative.\n"
         f"- You may load supplement protocol `{RUNTIME_PROTOCOL_ID}` (`{RUNTIME_PROTOCOL_NAME}`) for deployed software guidance.\n"
@@ -169,6 +172,28 @@ def get_main_system_prompt() -> str:
         "- Treat any user feedback already present in the conversation as binding during unattended benchmark runs.\n"
         "- Keep stage-level continuity explicit: for every completed or active stage, retain which data scope was targeted, the macro operation performed, key parameters, status, outputs, QC evidence, and unresolved impact. Raw command chatter is not durable state.\n"
     ).strip()
+    if work_mode == "single":
+        prompt = prompt.replace("then execute or delegate the first stage", "then execute the first stage")
+        prompt = prompt.replace(
+            "- The Executor is a scoped sub-agent for long data-pipeline stages only. It is not a general assistant and does not receive the full conversation automatically.",
+            "- Work mode: single-role. You are the same Main Agent/Planner and keep the same conversation. Execute the requested work directly; no Executor is available.",
+        )
+        before, _, rest = prompt.partition("# Main-Agent Routing Rules")
+        _, _, execution = rest.partition("# Main-Agent Execution Rules")
+        prompt = before + (
+            "# Main-Agent Routing Rules\n"
+            "- Use direct tools for Slicer help, ordinary work and processing stages. Do not delegate or attempt to launch an Executor through another tool.\n"
+            "- For long work, retain the total plan and execute one protocol stage at a time, checking outputs and QC before the next stage.\n"
+            "- Preserve all protocol methods, user overrides, resource limits and existing approvals. Single-role mode changes delegation, not scientific requirements.\n\n"
+            "# Main-Agent Execution Rules" + execution
+        )
+        before, _, handoff = prompt.partition("# Long-Pipeline Handoff Contract")
+        _, _, shared_boundaries = handoff.partition("- If the protocol cannot be followed as written")
+        prompt = before + (
+            "# Processing Continuity\n"
+            "- If the protocol cannot be followed as written" + shared_boundaries
+        )
+    return prompt
 
 
 def get_executor_system_prompt() -> str:

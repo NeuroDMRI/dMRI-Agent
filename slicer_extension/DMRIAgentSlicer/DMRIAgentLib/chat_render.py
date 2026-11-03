@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import html
+import hashlib
+from pathlib import Path
+import re
+import struct
 import textwrap
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -9,6 +13,39 @@ from typing import Any
 from .markdown_render import render_inline
 
 ACTIVITY_ROLES = {"TOOL", "THINKING"}
+
+
+def image_preview_path(ref: dict) -> Path | None:
+    """Only display a verified local PNG attachment, never model-supplied URLs."""
+    asset_id = str(ref.get("asset_id") or "")
+    path = Path(str(ref.get("stored_path") or ""))
+    if not re.fullmatch(r"[0-9a-f]{64}", asset_id) or not path.is_absolute() or path.name != asset_id + ".png":
+        return None
+    try:
+        if not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:
+            return None
+        data = path.read_bytes()
+        if len(data) < 24 or not data.startswith(b"\x89PNG\r\n\x1a\n") or hashlib.sha256(data).hexdigest() != asset_id:
+            return None
+        return path
+    except OSError:
+        return None
+
+
+def _image_preview(ref: dict, index: int) -> str:
+    path = image_preview_path(ref)
+    if path is None:
+        return '<p style="color:#FBBF24;">Saved image unavailable. Capture it again to review the current view.</p>'
+    with path.open("rb") as stream:
+        header = stream.read(24)
+    width, height = struct.unpack(">II", header[16:24])
+    shown_width = min(320, width)
+    shown_height = max(1, round(height * shown_width / max(1, width)))
+    timestamp = html.escape(str((ref.get("capture") or {}).get("captured_at") or ref.get("observed_at") or ""))
+    return (f'<p style="color:#94A3B8;font-size:12px;">Image evidence · {timestamp}</p>'
+            f'<p style="margin:6px 0;"><a href="image:{index}"><img src="{html.escape(path.as_uri(), quote=True)}" '
+            f'width="{shown_width}" height="{shown_height}" /></a></p>'
+            '<p style="color:#94A3B8;font-size:12px;">Saved capture · click to enlarge</p>')
 
 
 def _link(target: str, label: str) -> str:
@@ -74,7 +111,9 @@ def render_conversation(
             index = end
             continue
         text = textwrap.dedent(str(entry.get("text") or "")).strip("\n")
-        if role == "ME":
+        if role == "IMAGE":
+            blocks.append(_image_preview(entry.get("image") or {}, index))
+        elif role == "ME":
             compact = len(text) > 280 or len(text.splitlines()) > 6
             shown = text if not compact or index in expanded else text[:160].rstrip() + "…"
             body = render_inline(shown).replace("\n", "<br/>")

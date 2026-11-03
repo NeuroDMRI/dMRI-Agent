@@ -25,6 +25,12 @@ Example: “Inspect the diffusion MRI files in my workspace and check whether th
 
 Protocols cover DICOM/BIDS organization, diffusion metrics, tractography, connectomes, surface workflows, and reports. Required neuroimaging tools, atlases, and model weights are installed separately. Windows support for an individual workflow depends on its external tools; Bash templates require their own compatible environment.
 
+The [Slicer Operations Manual](protocols/SLICER_MANUAL/PROTOCOL.md) provides references on demand for module controls, display, regions and measurements. With an image-capable model such as `deepseek-flash`, the Agent can capture a view, inspect its pixels, adjust the requested display and compare a fresh capture. Chat shows the image evidence. Visual checks supplement scene and numerical checks; they do not establish clinical validity.
+
+Choose **Single role** for direct Slicer assistance or **Multi role** for long pipelines with stage Executors. Both use the same Main Agent and conversation. Switching while idle applies to the next message without clearing history. Slicer defaults to Single role and remembers your choice; the backend API retains Multi role as its compatibility default. Model switching remains a separate action that starts a new chat.
+
+Image viewing uses the current tool-approval settings and selected model. Unknown model routes require an explicit `image_input: true` declaration in their model profile; `false` disables image input. Images remain local until a view is requested. Up to four distinct recent images are sent for at most two model replies in the current user turn. Older images become references that can be reopened explicitly. Compression keeps recorded observations and references, preserving pending images that the model has not yet inspected; restored history does not automatically resend old pixels.
+
 ## Update or uninstall
 
 To update, close Slicer and run the new package's installer. Before uninstalling, close Slicer and let the Agent backend exit. Ordinary uninstall preserves user configuration, keys, workspaces, and logs. Run the command from the installed application folder:
@@ -34,7 +40,7 @@ To update, close Slicer and run the new package's installer. Before uninstalling
 | macOS / Linux | `bash ./uninstall.sh` |
 | Windows PowerShell | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1` |
 
-The two scripts are platform entrypoints in the same package: `.sh` uses Bash on macOS/Linux; `.ps1` uses Windows PowerShell. To also remove saved keys, settings, logs, and managed Protocols, append `--purge` on macOS/Linux (confirmation required), or `-Purge -Yes` on Windows. Workspaces are preserved.
+The two scripts are platform entrypoints in the same package: `.sh` uses Bash on macOS/Linux; `.ps1` uses Windows PowerShell. To also remove saved keys, settings, logs, image attachments, and managed Protocols, append `--purge` on macOS/Linux (confirmation required), or `-Purge -Yes` on Windows. Workspaces are preserved.
 
 ## Repository
 
@@ -54,6 +60,6 @@ Data and execution logs are stored locally. Prompts, relevant tool outputs, and 
 
 Developed by **Fan’s Lab**. Main contributors: **Wei Zhang, Chengjin Li, and Guanlin Huang**. We thank the 3D Slicer and neuroimaging software communities.
 
-The project's design and development drew on [Qwen Code](https://github.com/QwenLM/qwen-code), [Codex](https://github.com/openai/codex), and [Gemini CLI](https://github.com/google-gemini/gemini-cli). We thank these open-source projects and their contributors. Source references and applicable terms are recorded in the [third-party notices](THIRD_PARTY_NOTICES.md).
+The project's design and development drew on [Qwen Code](https://github.com/QwenLM/qwen-code), [Codex](https://github.com/openai/codex), [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), and [Gemini CLI](https://github.com/google-gemini/gemini-cli). Image handling uses an independently implemented local attachment and request-projection design. We thank these open-source projects and their contributors. Source references and applicable terms are recorded in the [third-party notices](THIRD_PARTY_NOTICES.md).
 
 Licensed under the [MIT License](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md).

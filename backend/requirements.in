@@ -9,3 +9,4 @@ fastapi
 uvicorn
 requests
 pydicom==3.0.2
+pillow

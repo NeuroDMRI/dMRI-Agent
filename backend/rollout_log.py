@@ -362,6 +362,8 @@ def format_rollout_records(
 
     if kind in {
         "compression_attempt",
+        "image_offload",
+        "work_mode",
         "error_summary",
         "error_traceback",
         "signal",

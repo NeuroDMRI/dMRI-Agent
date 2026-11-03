@@ -9,6 +9,8 @@ Project-owned code is covered by the [MIT License](LICENSE). This file records u
 | [Codex — OpenAI](https://github.com/openai/codex) | Historical file-tool and output comments identify Codex-style behavior. The exact source revision and derivation scope were not recorded. | [Apache-2.0](https://github.com/openai/codex/blob/main/LICENSE). This reference does not establish that the retained Python implementation is an independently verified adaptation. |
 | [Gemini CLI — Google](https://github.com/google-gemini/gemini-cli) | Design and development reference identified by the project authors. The exact source revision and any code-adaptation scope were not recorded. | [Apache-2.0](https://github.com/google-gemini/gemini-cli/blob/main/LICENSE). |
 
+The image observation design was also reviewed against [Codex image handling](https://github.com/openai/codex/blob/f7167ac895c869c60ae00a2d7f518a9977cd1205/codex-rs/core/src/tools/handlers/view_image.rs) and [DeepSeek Harness image reading](https://github.com/deepseek-ai/deepseek-harness/blob/8bd073392eef6f54e921a093b95076248eb08cbb/packages/fs/tool-fs/src/read-image.ts). The Python attachment store, bounded image preparation and provider request projection were implemented independently; these upstream runtimes are not bundled.
+
 The release review sampled the named upstream sources and inspected repository references. It cannot certify the provenance of every contribution. If any upstream code or asset is retained or added, preserve its applicable copyright, license and notice text, and identify modifications as required by its terms.
 
 ## Installed dependencies

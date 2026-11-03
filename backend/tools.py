@@ -46,6 +46,7 @@ from backend.software_manager import software_inventory, software_manage
 from backend.stage_guard import validate_stage_result_evidence
 from backend.task_routing import is_slicer_instruction
 from backend.truncation import TruncationPolicy, formatted_truncate_text
+from backend.image_observations import view_image
 from backend.slicer_tools import (
     mcp_slicer_capture_screenshot,
     mcp_slicer_execute_python_code,
@@ -1564,10 +1565,27 @@ def build_tools(
                 description=(
                     "Capture Slicer screenshots (application/slice/3d) via Slicer Web Server. "
                     "Based on mcp-slicer capture_screenshot. "
-                    "Returns metadata and saved image path."
+                    "Returns metadata and saved image path. Call view_image on saved_path to actually inspect pixels."
                 ),
             ),
             dangerous=False,
+        ),
+        ToolSpec(
+            tool=StructuredTool.from_function(
+                func=view_image,
+                name="view_image",
+                description=(
+                    "View a local PNG/JPEG/WebP with the active image-capable model. "
+                    "This sends the selected image to that model under the existing approval settings. "
+                    "Use a Slicer capture's saved_path or an authorized image file. "
+                    "Optional crop=[left,top,right,bottom] uses original pixel coordinates; "
+                    "max_edge controls request resolution (256-4096, default 2048). "
+                    "Read original_path again for a different crop. The image is historical evidence, "
+                    "not current scene state. A filename or capture alone does not prove visual inspection."
+                    " Describe visible appearance; do not certify anatomical or clinical correctness from screenshots."
+                ),
+            ),
+            dangerous=True,
         ),
         ToolSpec(
             tool=StructuredTool.from_function(

@@ -181,7 +181,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._event_timer.connect("timeout()", self._drain_pending_events)
         self._event_timer.start()
         self.pending_approval: Optional[dict[str, str]] = None
-        self.transcript_entries: list[dict[str, str]] = []
+        self.transcript_entries: list[dict[str, Any]] = []
         self._tool_activity_by_call: dict[str, int] = {}
         self._reasoning_activity_index: Optional[int] = None
         self._tool_activity_labels: dict[str, str] = {}
@@ -213,6 +213,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             widget.installEventFilter(self._chat_wheel_filter)
         self.workspace_card = self._build_workspace_card()
         self.chat_resize_handle = self._build_chat_resize_handle()
+        slicer.app.connect("aboutToQuit()", self._remove_chat_event_filters)
 
         self.layout.addWidget(self.session_controls, 0)
         self.layout.addWidget(self.section_nav, 0)
@@ -270,6 +271,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         qt.QTimer.singleShot(0, self._fit_initial_chat_height)
 
     def cleanup(self):
+        self._remove_chat_event_filters()
         if hasattr(self, "_transcript_render_timer"):
             self._transcript_render_timer.stop()
         if hasattr(self, "_event_timer") and self._event_timer is not None:
@@ -279,6 +281,24 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         if hasattr(self, "_activity_timer") and self._activity_timer is not None:
             self._activity_timer.stop()
         self.logic.shutdown()
+
+    def _remove_chat_event_filters(self):
+        # PythonQt must not call Python event filters during interpreter teardown.
+        wheel_filter = getattr(self, "_chat_wheel_filter", None)
+        if wheel_filter is not None:
+            try:
+                self.transcript.removeEventFilter(wheel_filter)
+                self.transcript.viewport().removeEventFilter(wheel_filter)
+            except RuntimeError:
+                pass  # The owning Qt widget may already have been deleted.
+            self._chat_wheel_filter = None
+        resize_filter = getattr(self, "_chat_resize_filter", None)
+        if resize_filter is not None:
+            try:
+                self.chat_resize_handle.removeEventFilter(resize_filter)
+            except RuntimeError:
+                pass
+            self._chat_resize_filter = None
 
     def _apply_styles(self):
         stylesheet = """
@@ -654,10 +674,26 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
     def _build_session_controls(self):
         frame = qt.QFrame()
         frame.setObjectName("SessionControlsFrame")
-        layout = qt.QHBoxLayout(frame)
-        layout.setContentsMargins(0, 0, 0, 6)
-        layout.setSpacing(10)
-        layout.addWidget(qt.QLabel("Model"))
+        frame.setStyleSheet("""
+            QFrame#SessionControlsFrame { background:#111C2D; border:1px solid #334155; border-radius:12px; }
+            QFrame#SessionControlsFrame QLabel, QFrame#SessionControlsFrame QCheckBox { color:#CBD5E1; }
+            QFrame#SessionControlsFrame QCheckBox::indicator { width:13px; height:13px;
+              border:1px solid #64748B; border-radius:3px; background:#0F172A; }
+            QFrame#SessionControlsFrame QCheckBox::indicator:checked { background:#0284C7; border-color:#38BDF8; }
+            QComboBox#ModelProfileCombo { background:#0F172A; color:#E2E8F0; border:1px solid #475569;
+              border-radius:6px; padding:5px 8px; }
+            QToolButton#WorkModeButton { background:#162237; color:#CBD5E1; border:1px solid #334155;
+              border-radius:7px; padding:7px 10px; font-weight:600; }
+            QToolButton#WorkModeButton:checked { background:#123B55; color:#BAE6FD; border-color:#38BDF8; }
+            QToolButton#WorkModeButton:hover { border-color:#38BDF8; }
+            QToolButton#WorkModeButton:disabled { color:#64748B; border-color:#334155; }
+        """)
+        layout = qt.QVBoxLayout(frame)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
+        self.model_controls_layout = qt.QHBoxLayout()
+        self.model_controls_layout.setSpacing(8)
+        self.model_controls_layout.addWidget(qt.QLabel("Model"))
         self.llm_mode_combo = qt.QComboBox()
         self.llm_mode_combo.setObjectName("ModelProfileCombo")
         self.llm_mode_combo.setToolTip(
@@ -666,9 +702,49 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.llm_mode_combo.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
         self.llm_mode_combo.setSizeAdjustPolicy(qt.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.llm_mode_combo.setMinimumContentsLength(12)
-        layout.addWidget(self.llm_mode_combo, 1)
-        layout.addWidget(self.auto_approve_box)
+        self.model_controls_layout.addWidget(self.llm_mode_combo, 1)
+        layout.addLayout(self.model_controls_layout)
+        mode_row = qt.QHBoxLayout()
+        mode_row.setSpacing(6)
+        saved = str(slicer.app.userSettings().value("DMRIAgent/WorkMode", "single") or "single")
+        self._work_mode = saved if saved in {"single", "multi"} else "single"
+        self.work_mode_buttons = {}
+        for mode, label, description in (
+            ("single", "Single role", "The Main Agent works directly. Recommended for interactive Slicer help."),
+            ("multi", "Multi role", "The same Main Agent may delegate long processing stages to Executors."),
+        ):
+            button = qt.QToolButton(frame)
+            button.setObjectName("WorkModeButton")
+            button.setText(label)
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setChecked(mode == self._work_mode)
+            button.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
+            button.setCursor(qt.Qt.PointingHandCursor)
+            button.setToolTip(description + " Switching keeps this chat and applies to your next message.")
+            button.setAccessibleName(label + " work mode")
+            button.connect("clicked(bool)", lambda _checked, selected=mode: self._on_work_mode_selected(selected))
+            self.work_mode_buttons[mode] = button
+            mode_row.addWidget(button, 1)
+        layout.addLayout(mode_row)
+        detail_row = qt.QHBoxLayout()
+        self.work_mode_hint = qt.QLabel()
+        self.work_mode_hint.setWordWrap(True)
+        self.work_mode_hint.setStyleSheet("color:#94A3B8;font-size:11px;")
+        self.work_mode_hint.setText("Direct Slicer assistance" if self._work_mode == "single" else "Batch processing")
+        detail_row.addWidget(self.work_mode_hint, 1)
+        detail_row.addWidget(self.auto_approve_box)
+        layout.addLayout(detail_row)
         return frame
+
+    def _on_work_mode_selected(self, mode):
+        if self._awaiting_response or self.pending_approval is not None or self._cancel_pending:
+            self.work_mode_buttons[self._work_mode].setChecked(True)
+            return
+        self._work_mode = mode
+        self.work_mode_buttons[mode].setChecked(True)
+        self.work_mode_hint.setText("Direct Slicer assistance" if mode == "single" else "Batch processing")
+        slicer.app.userSettings().setValue("DMRIAgent/WorkMode", mode)
 
     def _build_chat_resize_handle(self):
         handle = qt.QFrame()
@@ -1063,6 +1139,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             self._awaiting_response or self.pending_approval is not None
         )
         self.llm_mode_combo.setEnabled(not busy and not self._cancel_pending)
+        for button in getattr(self, "work_mode_buttons", {}).values():
+            button.setEnabled(not busy and not self._cancel_pending)
         action = "stop" if busy else "send"
         if getattr(self, "_composer_action", None) != action:
             self._composer_action = action
@@ -1293,6 +1371,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
                 lambda payload: self._dispatch_event(payload, generation),
                 lambda exc: self._dispatch_error(exc, generation),
                 llm_mode=str(self.llm_mode_combo.itemData(self.llm_mode_combo.currentIndex) or "remote"),
+                work_mode=self._work_mode,
             )
             self.logic.set_auto_approve(bool(self.auto_approve_box.checked))
         except ServiceError as exc:
@@ -1411,7 +1490,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             if not self.on_start_session():
                 return
         try:
-            self.logic.send_message(text)
+            self.logic.send_message(text, work_mode=self._work_mode)
         except ServiceError as exc:
             slicer.util.errorDisplay(str(exc))
             return
@@ -2155,6 +2234,14 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
                 call_id, f"Tool: {name}\n\n{body or 'completed'}{extra}",
                 f"{outcome} · {action}",
             )
+            if name == "view_image" and isinstance(output, str):
+                try:
+                    observation = json.loads(output)
+                    if observation.get("kind") == "image_observation" and isinstance(observation.get("image"), dict):
+                        self.transcript_entries.append({"role": "IMAGE", "image": observation["image"]})
+                        self.render_transcript()
+                except (ValueError, AttributeError):
+                    pass
             return
         if kind in {"stage_start", "stage_done"}:
             value = payload.get("value", {})
@@ -2206,13 +2293,19 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
     def _on_transcript_link_clicked(self, url):
         address = url.toString()
         prefix, separator, raw_index = address.partition(":")
-        if prefix not in {"entry", "activity", "reply"} or not separator:
+        if prefix not in {"entry", "activity", "reply", "image"} or not separator:
             return
         try:
             index = int(raw_index)
         except ValueError:
             return
         if not 0 <= index < len(self.transcript_entries):
+            return
+        if prefix == "image":
+            from DMRIAgentLib.chat_render import image_preview_path
+            path = image_preview_path(self.transcript_entries[index].get("image") or {})
+            if path is not None:
+                qt.QDesktopServices.openUrl(qt.QUrl.fromLocalFile(str(path)))
             return
         if prefix == "reply":
             self.transcript.scrollToAnchor(f"message-{index}")

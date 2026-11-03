@@ -5,9 +5,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from langchain_core.messages import BaseMessage, ToolMessage
 
 from backend.tools import ToolSpec
+from backend.image_observations import ARTIFACT_KEY, ImageObservation
 
 
-ExecuteResult = Tuple[str, Optional[float]]
+ExecuteResult = Tuple[Any, Optional[float]]
 
 
 def handle_tool_calls(
@@ -54,10 +55,11 @@ def handle_tool_calls(
         if on_start:
             on_start(call_id, name, args, spec)
         output, elapsed = execute_tool(spec, args)
+        artifact = {ARTIFACT_KEY: [output.image]} if isinstance(output, ImageObservation) else None
         output = clean(str(output))
         if on_response:
             on_response(call_id, name, str(output), elapsed)
-        history.append(ToolMessage(tool_call_id=call_id, content=str(output)))
+        history.append(ToolMessage(tool_call_id=call_id, content=str(output), artifact=artifact))
         if should_stop is not None and should_stop():
             return True
     return False

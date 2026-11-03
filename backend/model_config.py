@@ -41,6 +41,7 @@ PROFILE_UPDATE_FIELDS = {
     "use_previous_response_id",
     "extra_body",
     "default_headers",
+    "image_input",
 }
 
 
@@ -102,6 +103,7 @@ class ModelProfile:
     use_previous_response_id: bool = False
     extra_body: dict[str, Any] = field(default_factory=dict)
     default_headers: dict[str, str] = field(default_factory=dict)
+    image_input: bool | None = None
 
     @classmethod
     def from_mapping(cls, profile_id: str, value: Mapping[str, Any]) -> "ModelProfile":
@@ -146,11 +148,14 @@ class ModelProfile:
             use_previous_response_id=bool(value.get("use_previous_response_id", False)),
             extra_body=dict(extra_body),
             default_headers=_string_mapping(value.get("default_headers"), "default_headers"),
+            image_input=value.get("image_input"),
         )
         profile.validate()
         return profile
 
     def validate(self) -> None:
+        if self.image_input is not None and type(self.image_input) is not bool:
+            raise ModelConfigError("image_input must be true, false or null (automatic capability lookup)")
         if self.api_style not in SUPPORTED_API_STYLES:
             raise ModelConfigError(
                 f"profile {self.profile_id!r} has unsupported api_style {self.api_style!r}"
@@ -186,6 +191,7 @@ class ModelProfile:
             "LLM_MODEL": self.model,
             "LLM_BASE_URL": self.base_url,
             "LLM_API_STYLE": self.api_style,
+            "LLM_IMAGE_INPUT": "" if self.image_input is None else "1" if self.image_input else "0",
             "LLM_TEMPERATURE": "default" if self.temperature is None else str(self.temperature),
             "LLM_MAX_TOKENS": "" if self.max_tokens is None else str(self.max_tokens),
             "LLM_CONTEXT_WINDOW_TOKENS": str(self.context_window_tokens),
@@ -235,6 +241,7 @@ class ModelProfile:
             "use_previous_response_id": self.use_previous_response_id,
             "extra_body": self.extra_body,
             "default_headers": self.default_headers,
+            "image_input": self.image_input,
             "api_key_configured": configured,
         }
 

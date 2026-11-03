@@ -12,6 +12,7 @@
     "mcp_slicer_execute_python_code",
     "mcp_slicer_load_tractography",
     "mcp_slicer_capture_screenshot",
+    "view_image",
     "run_slicer_module",
     "run_shell"
   ],
@@ -38,6 +39,7 @@
       "mcp_slicer_execute_python_code",
       "mcp_slicer_load_tractography",
       "mcp_slicer_capture_screenshot",
+      "view_image",
       "run_slicer_module",
       "run_shell",
       "exec_command",
@@ -61,6 +63,7 @@
       "mcp_slicer_execute_python_code",
       "mcp_slicer_load_tractography",
       "mcp_slicer_capture_screenshot",
+      "view_image",
       "run_slicer_module",
       "run_shell",
       "exec_command",

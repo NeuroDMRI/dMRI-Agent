@@ -88,9 +88,10 @@ class HistoryStore:
         session_id: str,
         *,
         limit: int = 200,
-    ) -> list[dict[str, str]]:
+    ) -> list[dict[str, Any]]:
+        from backend.image_observations import observation_from_text
         _, content = self.read(workspace, session_id)
-        messages: list[dict[str, str]] = []
+        messages: list[dict[str, Any]] = []
         for line in content.splitlines():
             try:
                 record = json.loads(line)
@@ -99,6 +100,10 @@ class HistoryStore:
             if not isinstance(record, dict):
                 continue
             kind = record.get("type")
+            if kind == "tool_response" and record.get("name") == "view_image":
+                ref = observation_from_text(record.get("output", ""))
+                if ref:
+                    messages.append({"role": "tool_image", "content": "Historical image observation from view_image. Recapture for current scene state.", "image": ref})
             text = str(record.get("text") or "").strip()
             if not text:
                 continue

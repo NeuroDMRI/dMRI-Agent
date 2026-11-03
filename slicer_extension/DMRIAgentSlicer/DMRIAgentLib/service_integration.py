@@ -46,6 +46,7 @@ class ServiceSlicerLogic:
             workspace=workspace,
             profile_id=kwargs.get("profile_id") or llm_mode or None,
             auto_approve_tools=bool(kwargs.get("auto_approve_tools", False)),
+            work_mode=kwargs.get("work_mode", "single"),
         )
         try:
             self.scene_server = SceneServerController(
@@ -69,9 +70,12 @@ class ServiceSlicerLogic:
         self._require_session()
         self.client.start_stream(self.session.session_id, on_event, on_error)
 
-    def send_message(self, text, mode="execute", protocol_ids=None):
+    def send_message(self, text, mode="execute", protocol_ids=None, work_mode=None):
         self._require_session()
-        return self.client.send_message(self.session.session_id, text, mode=mode, protocol_ids=protocol_ids)
+        result = self.client.send_message(self.session.session_id, text, mode=mode, protocol_ids=protocol_ids, work_mode=work_mode)
+        if work_mode is not None:
+            self.session.work_mode = work_mode
+        return result
 
     def cancel_turn(self):
         self._require_session()
@@ -142,11 +146,14 @@ class ServiceWidgetMixin:
         slicer.app.connect("aboutToQuit()", self.logic.detach)
         self.api_base_edit.text = self.runtime_manager.base_url
         self.settings_button = qt.QToolButton()
+        self.settings_button.setFixedSize(28, 28)
+        self.settings_button.setIconSize(qt.QSize(16, 16))
+        self.settings_button.setStyleSheet("QToolButton { background:#24334A; border:1px solid #475569; border-radius:6px; } QToolButton:hover { border-color:#38BDF8; }")
         self.settings_button.setIcon(slicer.util.mainWindow().style().standardIcon(qt.QStyle.SP_FileDialogDetailedView))
         self.settings_button.setToolTip("Workspace and model settings")
         self.settings_button.setAccessibleName("Agent settings")
         self.settings_button.connect("clicked(bool)", self.on_service_settings)
-        self.session_controls.layout().addWidget(self.settings_button)
+        self.model_controls_layout.addWidget(self.settings_button)
         self._startup_timer = qt.QTimer()
         self._startup_timer.setInterval(300)
         self._startup_timer.connect("timeout()", self._refresh_runtime_status)

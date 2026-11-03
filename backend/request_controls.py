@@ -8,11 +8,19 @@ from backend.protocol_manager import PROTOCOL_ID_RE
 
 
 TurnMode = Literal["execute", "plan"]
+WorkMode = Literal["single", "multi"]
 MAX_SELECTED_PROTOCOLS = 8
 
 
 def normalize_turn_mode(value: object) -> TurnMode:
     return "plan" if str(value).strip().lower() == "plan" else "execute"
+
+
+def normalize_work_mode(value: object) -> WorkMode:
+    mode = str(value or "multi").strip().lower()
+    if mode not in {"single", "multi"}:
+        raise ValueError("work_mode must be single or multi")
+    return mode
 
 
 def normalize_protocol_ids(values: Iterable[object] | None) -> list[str]:

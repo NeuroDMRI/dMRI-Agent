@@ -54,6 +54,7 @@ from backend.rollout_log import format_rollout_records, resolve_session_id, writ
 from backend.tool_call_merge import merge_tool_calls
 from backend.tool_call_recovery import resolve_calls_with_recovery
 from backend.tool_runner import handle_tool_calls
+from backend.image_observations import ImageObservation, offload_history_images
 from backend.system_prompt import get_executor_system_prompt
 from backend.task_routing import is_slicer_instruction
 from backend.tools import ToolSpec, build_tools
@@ -586,6 +587,9 @@ def _maybe_compress_history(
     log_file: Path | None,
     force: bool,
 ) -> List[BaseMessage]:
+    offloaded = offload_history_images(history)
+    if offloaded and log_file:
+        _log(log_file, "image_offload", {"targets": offloaded})
     system_msg = None
     body = history
     if body and isinstance(body[0], SystemMessage):
@@ -671,7 +675,7 @@ def run_executor(
         authoritative = _build_authoritative_inputs_block(paths, expected_outputs)
         if authoritative:
             processed = f"{processed.rstrip()}\n\n{authoritative}"
-    history.append(HumanMessage(content=processed))
+    history.append(HumanMessage(content=processed, additional_kwargs={"dmri_user_turn": True}))
 
     tools = build_tools(include_executor=False)
     llm_with_tools = llm.bind_tools([spec.tool for spec in tools.values()])
@@ -849,7 +853,7 @@ def run_executor(
                         },
                     )
 
-            def execute(spec: ToolSpec, args: Dict[str, Any]) -> tuple[str, float | None]:
+            def execute(spec: ToolSpec, args: Dict[str, Any]) -> tuple[Any, float | None]:
                 nonlocal last_failure_signature
                 nonlocal last_failure_message
                 nonlocal same_failure_streak
@@ -875,8 +879,10 @@ def run_executor(
                         last_failure_message = signature
                     return output, time.time() - start
 
+                raw_output = None
                 try:
-                    output = str(spec.tool.invoke(args))
+                    raw_output = spec.tool.invoke(args)
+                    output = str(raw_output)
                 except Exception as exc:  # noqa: BLE001
                     output = f"[error] {exc}"
                     if log_file:
@@ -964,7 +970,7 @@ def run_executor(
                                 )
                         else:
                             slicer_module_failures[module_name] = 0
-                return output, time.time() - start
+                return raw_output if isinstance(raw_output, ImageObservation) else output, time.time() - start
 
             def approve(
                 call_id: str,
@@ -1254,6 +1260,7 @@ def _format_log_line(kind: str, payload: Dict[str, Any]) -> Dict[str, Any] | Non
         }
     if kind in {
         "compression_attempt",
+        "image_offload",
         "error_summary",
         "error_traceback",
         "empty_llm_turn",

@@ -37,6 +37,7 @@ class SessionInfo:
     workspace: str
     profile_id: str = ""
     reused: bool = False
+    work_mode: str = "multi"
 
 
 class AgentServiceClient:
@@ -206,6 +207,7 @@ class AgentServiceClient:
         workspace: str,
         profile_id: str | None = None,
         auto_approve_tools: bool = False,
+        work_mode: str | None = None,
     ) -> SessionInfo:
         requested_workspace = str(workspace or "").strip()
         if not requested_workspace:
@@ -219,6 +221,7 @@ class AgentServiceClient:
                 "profile_id": profile_id or None,
                 "auto_approve_tools": bool(auto_approve_tools),
                 "replace_existing": False,
+                **({"work_mode": work_mode} if work_mode is not None else {}),
             },
         )
         return SessionInfo(
@@ -227,6 +230,7 @@ class AgentServiceClient:
             workspace=str(payload.get("workspace") or workspace_path),
             profile_id=str(payload.get("profile_id") or profile_id or ""),
             reused=bool(payload.get("reused")),
+            work_mode=str(payload.get("work_mode") or "multi"),
         )
 
     def send_message(
@@ -236,6 +240,7 @@ class AgentServiceClient:
         mode: str = "execute",
         protocol_ids: Optional[list[str]] = None,
         turn_id: str = "",
+        work_mode: str | None = None,
     ) -> dict[str, Any]:
         requested_turn_id = turn_id or str(uuid.uuid4())
         return self._request_json(
@@ -246,6 +251,7 @@ class AgentServiceClient:
                 "mode": mode,
                 "protocol_ids": protocol_ids or [],
                 "turn_id": requested_turn_id,
+                **({"work_mode": work_mode} if work_mode is not None else {}),
             },
         )
 

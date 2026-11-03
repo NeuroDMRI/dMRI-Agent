@@ -14,9 +14,20 @@ from langchain_anthropic import ChatAnthropic
 
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_openai import ChatOpenAI
+from backend.image_observations import project_images, image_refs
 
 
-class ReasoningCompletionAdapter(ChatOpenAI):
+class ImageCompletionAdapter(ChatOpenAI):
+    def _get_request_payload(self, input_: Any, *, stop=None, **kwargs: Any) -> dict:
+        source = self._convert_input(input_).to_messages()
+        messages = project_images(source, self.model_name, str(self.openai_api_base or "https://api.openai.com/v1"))
+        # A server-side response chain would retain pixels omitted locally.
+        client = self.model_copy(update={"use_previous_response_id": False}) if any(
+            image_refs(m) or m.additional_kwargs.get("dmri_full_context") for m in source) else self
+        return ChatOpenAI._get_request_payload(client, messages, stop=stop, **kwargs)
+
+
+class ReasoningCompletionAdapter(ImageCompletionAdapter):
     def get_num_tokens_from_messages(self, messages, tools=None):
         try:
             count = super().get_num_tokens_from_messages(messages, tools=tools)
@@ -59,8 +70,10 @@ class ReasoningCompletionAdapter(ChatOpenAI):
         return generation
 
     def _get_request_payload(self, input_: Any, *, stop=None, **kwargs: Any) -> dict:
-        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
-        source_messages = self._convert_input(input_).to_messages()
+        source_messages = project_images(self._convert_input(input_).to_messages(), self.model_name, str(self.openai_api_base))
+        client = self.model_copy(update={"use_previous_response_id": False}) if any(
+            image_refs(m) or m.additional_kwargs.get("dmri_full_context") for m in source_messages) else self
+        payload = ChatOpenAI._get_request_payload(client, source_messages, stop=stop, **kwargs)
         for wire_message, source_message in zip(payload.get("messages", []), source_messages):
             if isinstance(source_message, AIMessage):
                 reasoning = source_message.additional_kwargs.get("reasoning_content", "")
@@ -92,6 +105,10 @@ def native_thinking_options() -> dict[str, Any] | None:
 class NativeMessagesAdapter(ChatAnthropic):
     """Apply per-client network policy without changing the process environment."""
 
+    def _get_request_payload(self, input_: Any, *, stop=None, **kwargs: Any) -> dict:
+        messages = project_images(self._convert_input(input_).to_messages(), self.model, str(self.anthropic_api_url or "https://api.anthropic.com"))
+        return super()._get_request_payload(messages, stop=stop, **kwargs)
+
     def _http_options(self) -> dict[str, Any]:
         disable_proxy = os.environ.get("LLM_DISABLE_PROXY", "1").strip().lower()
         options = {
@@ -115,7 +132,7 @@ class NativeMessagesAdapter(ChatAnthropic):
 def build_completion_adapter(base_url: str, options: dict[str, Any]):
     """Select the wire-format adaptation required by the official endpoint."""
     options = dict(options)
-    adapter = ChatOpenAI
+    adapter = ImageCompletionAdapter
     if (urlparse(base_url).hostname or "").lower() == "api.deepseek.com":
         extra = dict(options.get("extra_body") or {})
         extra["thinking"] = {"type": "enabled"}

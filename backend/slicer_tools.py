@@ -19,12 +19,14 @@ from backend.slicer_transport import (
 import json
 import os
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
 import requests
 
 from backend.path_mapping import map_host_to_container
+from backend.platform import secure_path, state_home
 from backend.truncation import TruncationPolicy, formatted_truncate_text
 
 
@@ -33,7 +35,7 @@ from backend.truncation import TruncationPolicy, formatted_truncate_text
 # Slicer Agent session.
 MCP_SLICER_EXEC_HEAVY_TIMEOUT_SEC = float(os.environ.get("MCP_SLICER_EXEC_HEAVY_TIMEOUT_SEC", "180"))
 MCP_SLICER_MAX_TOKENS = int(os.environ.get("MCP_SLICER_MAX_TOKENS", "1500"))
-MCP_SLICER_SCREENSHOT_DIR = os.environ.get("MCP_SLICER_SCREENSHOT_DIR", "/tmp/mcp_slicer_captures")
+MCP_SLICER_SCREENSHOT_DIR = os.environ.get("MCP_SLICER_SCREENSHOT_DIR", str(state_home() / "captures"))
 MCP_SLICER_STDOUT_MAX_LINES = int(os.environ.get("MCP_SLICER_STDOUT_MAX_LINES", "80"))
 MCP_SLICER_STDERR_MAX_LINES = int(os.environ.get("MCP_SLICER_STDERR_MAX_LINES", "60"))
 MCP_SLICER_STDIO_HEAD_LINES = int(os.environ.get("MCP_SLICER_STDIO_HEAD_LINES", "24"))
@@ -950,22 +952,30 @@ def mcp_slicer_capture_screenshot(
 
     output_dir = Path(MCP_SLICER_SCREENSHOT_DIR).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
+    secure_path(output_dir, mode=0o700)
     timestamp = time.strftime("%Y%m%d_%H%M%S")
     suffix = "png"
-    filename = f"slicer_{view_type}_{timestamp}_{int(time.time() * 1000) % 1000:03d}.{suffix}"
+    capture_id = uuid.uuid4().hex
+    filename = f"slicer_{view_type}_{timestamp}_{capture_id[:12]}.{suffix}"
     out_path = output_dir / filename
     out_path.write_bytes(resp.content)
+    secure_path(out_path)
 
     payload = {
         "ok": True,
         "tool": "mcp_slicer_capture_screenshot",
         "description": description,
         "view_type": view_type,
+        "capture_id": capture_id,
+        "captured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "view_parameters": params,
         "request_url": public_url,
         "bytes": len(resp.content),
         "content_type": resp.headers.get("Content-Type", ""),
         "saved_path": str(map_host_to_container(out_path)),
     }
+    out_path.with_suffix(out_path.suffix + ".json").write_text(json.dumps(payload, ensure_ascii=True), encoding="utf-8")
+    secure_path(out_path.with_suffix(out_path.suffix + ".json"))
     return _truncate_json_payload(payload)
 
 

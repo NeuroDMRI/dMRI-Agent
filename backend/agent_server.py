@@ -50,7 +50,7 @@ from backend.context import (
 from backend.cancel_state import cancel_generation, request_cancel
 from backend.executor_approval import executor_approval_handler
 from backend.prompt_processing import expand_at_file
-from backend.request_controls import controlled_user_prompt, normalize_protocol_ids, normalize_turn_mode
+from backend.request_controls import controlled_user_prompt, normalize_protocol_ids, normalize_turn_mode, normalize_work_mode
 from backend.prompt_cache import apply_prompt_cache_markers
 from backend.llm_content import (
     coerce_visible_content,
@@ -296,9 +296,10 @@ class AgentServer:
         self.role = "planner"
         self.input_reader = InputReader()
         self.model_name = _require_env("LLM_MODEL")
-        self.base_system_prompt = get_main_system_prompt()
+        self.work_mode = normalize_work_mode(os.environ.get("DMRI_WORK_MODE", "multi"))
+        self.base_system_prompt = get_main_system_prompt(self.work_mode)
         self.history = self._build_initial_history()
-        self.tool_specs = build_tools()
+        self.tool_specs = build_tools(include_executor=self.work_mode == "multi")
         self.llm = _build_llm()
         self.llm_with_tools = self.llm.bind_tools(
             [spec.tool for spec in self.tool_specs.values()]
@@ -349,6 +350,7 @@ class AgentServer:
             "session_start",
             {
                 "model": self.model_name,
+                "work_mode": self.work_mode,
                 "base_url": _get_env("LLM_BASE_URL"),
                 "pid": os.getpid(),
                 "ppid": os.getppid(),
@@ -384,6 +386,7 @@ class AgentServer:
                 self._turn_user_text = processed
                 self._turn_mode = normalize_turn_mode(msg.get("mode"))
                 try:
+                    self._set_work_mode(msg.get("work_mode") or self.work_mode)
                     protocol_ids = normalize_protocol_ids(msg.get("protocol_ids"))
                 except ValueError as exc:
                     self.emit(error_event(str(exc)).to_dict())
@@ -397,6 +400,7 @@ class AgentServer:
                         "raw": text,
                         "processed": processed,
                         "mode": self._turn_mode,
+                        "work_mode": self.work_mode,
                         "protocol_ids": protocol_ids,
                     },
                 )
@@ -407,7 +411,7 @@ class AgentServer:
                     )
                 for notice in notices:
                     self.emit(info_event(notice).to_dict())
-                self.history.append(HumanMessage(content=controlled))
+                self.history.append(HumanMessage(content=controlled, additional_kwargs={"dmri_user_turn": True}))
                 self._next_turn_cancel_token = int(msg.get("_cancel_token", cancel_generation()))
                 self._run_agent_turn()
                 if self._pending_plan is None:
@@ -1043,15 +1047,17 @@ class AgentServer:
             return True
         return False
 
-    def _execute_tool(self, spec: ToolSpec, args: Dict[str, Any]) -> tuple[str, float]:
+    def _execute_tool(self, spec: ToolSpec, args: Dict[str, Any]) -> tuple[Any, float]:
         try:
             start = time.time()
             if spec.tool.name in {"execute_stage", "execute_slicer_stage"}:
+                if getattr(self, "work_mode", "multi") == "single":
+                    return "[error] Single-role mode disables Executor delegation. Use direct tools.", 0.0
                 os.environ["LOG_PATH"] = str(self.log_path)
                 with executor_approval_handler(self._approve_executor_tool):
                     result = str(spec.tool.invoke(args))
             else:
-                result = str(spec.tool.invoke(args))
+                result = spec.tool.invoke(args)
             return result, time.time() - start
         except Exception as exc:  # noqa: BLE001
             self._log_event("error_traceback", {"where": "tool_execution", "tool": spec.tool.name,
@@ -1228,6 +1234,10 @@ class AgentServer:
             self.emit(info_event("Auto-approve tools disabled.").to_dict())
 
     def _maybe_compress(self, force: bool) -> bool:
+        from backend.image_observations import offload_history_images
+        offloaded = offload_history_images(self.history)
+        if offloaded:
+            self._log_event("image_offload", {"targets": offloaded})
         system_msg = None
         history = self.history
         if history and isinstance(history[0], SystemMessage):
@@ -1279,6 +1289,26 @@ class AgentServer:
             ).to_dict()
         )
         return True
+
+    def _set_work_mode(self, value: object) -> None:
+        mode = normalize_work_mode(value)
+        if mode == self.work_mode:
+            return
+        specs = build_tools(include_executor=mode == "multi")
+        bound = self.llm.bind_tools([spec.tool for spec in specs.values()])
+        plan_specs = {name: spec for name, spec in specs.items() if name in PLAN_TOOL_NAMES}
+        plan_bound = self.llm.bind_tools([spec.tool for spec in plan_specs.values()])
+        prompt = get_main_system_prompt(mode)
+        self.work_mode = mode
+        self.base_system_prompt = prompt
+        self.tool_specs, self.llm_with_tools = specs, bound
+        self.plan_tool_specs, self.llm_with_plan_tools = plan_specs, plan_bound
+        if self.history and isinstance(self.history[0], SystemMessage):
+            self.history[0] = SystemMessage(content=prompt, additional_kwargs={"dmri_full_context": True})
+        else:
+            self.history.insert(0, SystemMessage(content=prompt, additional_kwargs={"dmri_full_context": True}))
+        self._log_event("work_mode", {"work_mode": mode})
+        self.emit({"type": "work_mode", "value": {"work_mode": mode}})
 
     def _build_initial_history(self) -> List[BaseMessage]:
         system_prompt = self.base_system_prompt
@@ -1563,6 +1593,7 @@ class AgentServer:
                 "role": role,
                 "text": processed,
                 "raw": payload.get("raw", ""),
+                "work_mode": payload.get("work_mode", getattr(self, "work_mode", "multi")),
                 "history_len": len(self.history),
                 "history_tokens": estimate_tokens(self.history, self.llm),
             }
@@ -1597,6 +1628,8 @@ class AgentServer:
             }
         if kind in {
             "compression_attempt",
+            "image_offload",
+            "work_mode",
             "error_summary",
             "error_traceback",
             "empty_llm_turn",
@@ -1614,6 +1647,7 @@ class AgentServer:
         return None
 
     def _restore_history(self, payload: Dict[str, Any]) -> None:
+        from backend.image_observations import ARTIFACT_KEY, ARCHIVED_KEY
         raw_messages = payload.get("messages") or []
         limit = int(os.environ.get("RESUME_HISTORY_LIMIT", "200") or 200)
         trimmed = raw_messages[-limit:] if limit > 0 else raw_messages
@@ -1629,7 +1663,9 @@ class AgentServer:
             if not content:
                 continue
             if role in {"user", "human"}:
-                restored.append(HumanMessage(content=content))
+                restored.append(HumanMessage(content=content, additional_kwargs={"dmri_user_turn": True}))
+            elif role == "tool_image" and isinstance(entry.get("image"), dict):
+                restored.append(HumanMessage(content=content, additional_kwargs={ARTIFACT_KEY: [entry["image"]], "dmri_observation": True, ARCHIVED_KEY: True}))
             elif role in {"assistant", "ai"}:
                 restored.append(AIMessage(content=content))
         if len(restored) <= 1 and base_history:

@@ -47,6 +47,7 @@ class ManagedSession:
     profile_id: str
     process: asyncio.subprocess.Process
     created_at: str
+    work_mode: str = "multi"
     events: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=4000))
     subscribers: set[asyncio.Queue[dict[str, Any]]] = field(default_factory=set)
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
@@ -65,6 +66,7 @@ class ManagedSession:
             "session_id": self.session_id,
             "workspace": str(self.workspace),
             "profile_id": self.profile_id,
+            "work_mode": self.work_mode,
             "created_at": self.created_at,
             "closed": self.closed,
             "return_code": self.return_code,
@@ -155,7 +157,10 @@ class SessionManager:
         profile_id: str | None = None,
         auto_approve_tools: bool = False,
         replace_existing: bool = False,
+        work_mode: str = "multi",
     ) -> ManagedSession:
+        from backend.request_controls import normalize_work_mode
+        work_mode = normalize_work_mode(work_mode)
         if self._shutting_down:
             raise SessionError("service is shutting down")
         workspace_path = Path(workspace).expanduser().resolve()
@@ -172,6 +177,7 @@ class SessionManager:
                 workspace_path=workspace_path,
                 profile_id=profile_id,
                 auto_approve_tools=auto_approve_tools,
+                work_mode=work_mode,
             )
 
     async def _spawn_session(
@@ -180,6 +186,7 @@ class SessionManager:
         workspace_path: Path,
         profile_id: str | None,
         auto_approve_tools: bool,
+        work_mode: str = "multi",
     ) -> ManagedSession:
         config = self.model_config()
         profile = config.select(profile_id)
@@ -205,6 +212,7 @@ class SessionManager:
             os.pathsep + current_pythonpath if current_pythonpath else ""
         )
         environment["PYTHONUNBUFFERED"] = "1"
+        environment["DMRI_WORK_MODE"] = work_mode
         environment["DMRI_MODEL_CONFIG"] = str(config.path)
         environment["DMRI_SECRETS_FILE"] = str(self.secrets.path)
         session_id = str(uuid.uuid4())
@@ -229,6 +237,7 @@ class SessionManager:
             profile_id=profile.profile_id,
             process=process,
             created_at=datetime.now(timezone.utc).isoformat(),
+            work_mode=work_mode,
             log_secrets=tuple(self.secrets.load().values()) + (
                 derive_scene_auth_token(environment["DMRI_SERVICE_TOKEN"], session_id),
             ) if environment.get("DMRI_SERVICE_TOKEN") else tuple(self.secrets.load().values()),
@@ -269,6 +278,7 @@ class SessionManager:
         *,
         turn_id: str,
     ) -> str:
+        from backend.request_controls import normalize_work_mode
         session = self.get(session_id)
         async with self._lock:
             if session.closed or session.process.stdin is None:
@@ -278,17 +288,21 @@ class SessionManager:
                     "Session is busy with another turn. Wait for it to finish or "
                     "review its pending plan before sending a new message."
                 )
+            previous_work_mode = session.work_mode
+            work_mode = normalize_work_mode(payload.get("work_mode") or previous_work_mode)
+            session.work_mode = work_mode
             session.phase = "running"
             session.current_turn_id = turn_id
             session.current_plan_id = None
         try:
             await self.send_payload(
                 session_id,
-                {**dict(payload), "type": "user_input", "turn_id": turn_id},
+                {**dict(payload), "type": "user_input", "turn_id": turn_id, "work_mode": work_mode},
             )
         except Exception:
             async with self._lock:
                 if session.current_turn_id == turn_id and session.phase == "running":
+                    session.work_mode = previous_work_mode
                     self._reset_turn(session)
             raise
         return turn_id
