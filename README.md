@@ -63,12 +63,12 @@ an imaging workflow.
 
 [![Preview: sample DWI to CC-region streamlines](https://raw.githubusercontent.com/azurezhangwei/dMRI-Agent/main/assets/dwi-cc-demo-preview.gif)](https://github.com/azurezhangwei/dMRI-Agent/raw/refs/heads/main/assets/dwi-cc-demo.mp4)
 
-**[Watch the English demo (2:23, MP4)](https://github.com/azurezhangwei/dMRI-Agent/raw/refs/heads/main/assets/dwi-cc-demo.mp4)**
-— from the installed plugin and public Slicer sample DWI to FA, an illustrative
-CC ROI, tensor-based tractography and a saved 3D scene. A real DeepSeek Flash run
-with English captions; processing is accelerated and the final view is rotated
-after completion. The ROI is approximate, not DDParcel or a validated anatomical
-parcellation.
+**[Watch the English demo (2:30, MP4)](https://github.com/azurezhangwei/dMRI-Agent/raw/refs/heads/main/assets/dwi-cc-demo.mp4)**
+— a real DeepSeek Flash run from sample DWI to FA, ROI-seeded UKF tractography
+and a saved 3D scene. The Agent asks how to obtain the ROI, then continues from
+a user-provided segmentation in Slicer. English captions; ROI loading and pauses
+omitted, processing accelerated, final orbit recorded after reopening the saved
+scene. This demonstrates the workflow, not anatomical segmentation validation.
 
 ---
 
