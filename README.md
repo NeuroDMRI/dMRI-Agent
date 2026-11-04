@@ -12,7 +12,7 @@
 [![pydicom](https://img.shields.io/badge/DICOM-pydicom-3776AB)](protocols/DICOM_BIDS/PROTOCOL.md)
 [![License](https://img.shields.io/badge/License-MIT-4D7587)](LICENSE)
 
-[Overview](#overview) | [Installation](#installation) | [Quick Start](#quick-start) | [Protocols](#protocols) | [Dependencies](#key-dependencies) | [Development](#development) | [License](#license)
+[Overview](#overview) | [Demo](#demo) | [Installation](#installation) | [Quick Start](#quick-start) | [Protocols](#protocols) | [Dependencies](#key-dependencies) | [Development](#development) | [License](#license)
 
 </div>
 
@@ -56,6 +56,19 @@ inside the interactive scene.
 **The Agent coordinates existing methods; it does not bundle every processing
 tool, atlas or model.** See [dependencies](#key-dependencies) before running
 an imaging workflow.
+
+---
+
+## Demo
+
+[![Preview: sample DWI to CC-region streamlines](https://raw.githubusercontent.com/azurezhangwei/dMRI-Agent/main/assets/dwi-cc-demo-preview.gif)](https://github.com/azurezhangwei/dMRI-Agent/raw/refs/heads/main/assets/dwi-cc-demo.mp4)
+
+**[Watch the English demo (2:23, MP4)](https://github.com/azurezhangwei/dMRI-Agent/raw/refs/heads/main/assets/dwi-cc-demo.mp4)**
+— from the installed plugin and public Slicer sample DWI to FA, an illustrative
+CC ROI, tensor-based tractography and a saved 3D scene. A real DeepSeek Flash run
+with English captions; processing is accelerated and the final view is rotated
+after completion. The ROI is approximate, not DDParcel or a validated anatomical
+parcellation.
 
 ---
 
@@ -346,8 +359,7 @@ identifiable participant information and sensitive paths before sharing logs.
 
 ## Acknowledgments
 
-Developed by **Fan's Lab**. Main contributors: **Wei Zhang, Chengjin Li, and
-Guanlin Huang**. We thank the 3D Slicer and neuroimaging software communities.
+We thank the 3D Slicer and neuroimaging software communities.
 
 The project's design and development drew on
 [Qwen Code](https://github.com/QwenLM/qwen-code),
