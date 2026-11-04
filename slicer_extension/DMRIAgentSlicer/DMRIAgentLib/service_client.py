@@ -38,6 +38,8 @@ class SessionInfo:
     profile_id: str = ""
     reused: bool = False
     work_mode: str = "multi"
+    vision_enabled: bool = True
+    context_budget_tokens: int = 0
 
 
 class AgentServiceClient:
@@ -209,6 +211,8 @@ class AgentServiceClient:
         auto_approve_tools: bool = False,
         work_mode: str | None = None,
         supports_user_input: bool = False,
+        vision_enabled: bool | None = None,
+        context_budget_tokens: int | None = None,
     ) -> SessionInfo:
         requested_workspace = str(workspace or "").strip()
         if not requested_workspace:
@@ -224,6 +228,8 @@ class AgentServiceClient:
                 "replace_existing": False,
                 **({"supports_user_input": True} if supports_user_input else {}),
                 **({"work_mode": work_mode} if work_mode is not None else {}),
+                **({"vision_enabled": vision_enabled} if vision_enabled is not None else {}),
+                **({"context_budget_tokens": context_budget_tokens} if context_budget_tokens is not None else {}),
             },
         )
         return SessionInfo(
@@ -233,6 +239,8 @@ class AgentServiceClient:
             profile_id=str(payload.get("profile_id") or profile_id or ""),
             reused=bool(payload.get("reused")),
             work_mode=str(payload.get("work_mode") or "multi"),
+            vision_enabled=bool(payload.get("vision_enabled", True)),
+            context_budget_tokens=int(payload.get("context_budget_tokens") or 0),
         )
 
     def send_message(
@@ -243,6 +251,8 @@ class AgentServiceClient:
         protocol_ids: Optional[list[str]] = None,
         turn_id: str = "",
         work_mode: str | None = None,
+        vision_enabled: bool | None = None,
+        context_budget_tokens: int | None = None,
     ) -> dict[str, Any]:
         requested_turn_id = turn_id or str(uuid.uuid4())
         return self._request_json(
@@ -254,6 +264,8 @@ class AgentServiceClient:
                 "protocol_ids": protocol_ids or [],
                 "turn_id": requested_turn_id,
                 **({"work_mode": work_mode} if work_mode is not None else {}),
+                **({"vision_enabled": vision_enabled} if vision_enabled is not None else {}),
+                **({"context_budget_tokens": context_budget_tokens} if context_budget_tokens is not None else {}),
             },
         )
 

@@ -48,6 +48,8 @@ class ServiceSlicerLogic:
             auto_approve_tools=bool(kwargs.get("auto_approve_tools", False)),
             work_mode=kwargs.get("work_mode", "single"),
             supports_user_input=True,
+            vision_enabled=kwargs.get("vision_enabled", True),
+            context_budget_tokens=kwargs.get("context_budget_tokens", 0),
         )
         try:
             self.scene_server = SceneServerController(
@@ -71,11 +73,18 @@ class ServiceSlicerLogic:
         self._require_session()
         self.client.start_stream(self.session.session_id, on_event, on_error)
 
-    def send_message(self, text, mode="execute", protocol_ids=None, work_mode=None):
+    def send_message(self, text, mode="execute", protocol_ids=None, work_mode=None, vision_enabled=None, context_budget_tokens=None):
         self._require_session()
-        result = self.client.send_message(self.session.session_id, text, mode=mode, protocol_ids=protocol_ids, work_mode=work_mode)
+        result = self.client.send_message(
+            self.session.session_id, text, mode=mode, protocol_ids=protocol_ids, work_mode=work_mode,
+            vision_enabled=vision_enabled, context_budget_tokens=context_budget_tokens,
+        )
         if work_mode is not None:
             self.session.work_mode = work_mode
+        if vision_enabled is not None:
+            self.session.vision_enabled = vision_enabled
+        if context_budget_tokens is not None:
+            self.session.context_budget_tokens = context_budget_tokens
         return result
 
     def cancel_turn(self):
@@ -337,6 +346,7 @@ class ServiceWidgetMixin:
         dialog.setStyleSheet("""
             QDialog { background:#161E2B; }
             QLabel { color:#CBD5E1; font-weight:400; }
+            QCheckBox { color:#E2E8F0; spacing:8px; }
             QLineEdit, QComboBox {
               background:#0F172A; color:#E2E8F0; border:1px solid #475569;
               border-radius:5px; padding:6px;
@@ -403,7 +413,34 @@ class ServiceWidgetMixin:
             lambda index: self._on_work_mode_selected(str(self.settings_work_mode_combo.itemData(index))),
         )
         layout.addRow("Work mode", self.settings_work_mode_combo)
-        mode_note = qt.QLabel("Saved automatically. Applies to your next message and keeps this chat.")
+        self.settings_vision_box = qt.QCheckBox("Enable visual inspection")
+        self.settings_vision_box.setObjectName("DMRIVisionEnabled")
+        self.settings_vision_box.setChecked(self._vision_enabled)
+        self.settings_vision_box.setToolTip(
+            "Allow images to be sent to the selected model. Turn off to reduce token use; saving screenshots remains available."
+        )
+        self.settings_vision_box.connect("toggled(bool)", self._on_vision_selected)
+        layout.addRow("Vision", self.settings_vision_box)
+        self.settings_context_combo = qt.QComboBox()
+        self.settings_context_combo.setObjectName("DMRIContextBudget")
+        self.settings_context_combo.setAccessibleName("Context length")
+        for label, tokens in (("Automatic", 0), ("32K tokens", 32768), ("64K tokens", 65536),
+                              ("128K tokens", 131072), ("256K tokens", 262144),
+                              ("512K tokens", 524288), ("1M tokens", 1048576), ("2M tokens", 2097152)):
+            self.settings_context_combo.addItem(label, tokens)
+        if self.settings_context_combo.findData(self._context_budget_tokens) < 0:
+            self.settings_context_combo.addItem(f"{self._context_budget_tokens:,} tokens", self._context_budget_tokens)
+        self.settings_context_combo.setCurrentIndex(self.settings_context_combo.findData(self._context_budget_tokens))
+        self.settings_context_combo.connect(
+            "currentIndexChanged(int)",
+            lambda index: self._on_context_budget_selected(int(self.settings_context_combo.itemData(index))),
+        )
+        layout.addRow("Context length", self.settings_context_combo)
+        context_note = qt.QLabel("Smaller values summarize older messages sooner. Capped by the model's limit.")
+        context_note.setWordWrap(True)
+        context_note.setStyleSheet("color:#94A3B8;font-size:11px;")
+        layout.addRow("", context_note)
+        mode_note = qt.QLabel("Chat options save automatically and apply to your next message. Your conversation is kept.")
         mode_note.setWordWrap(True)
         mode_note.setStyleSheet("color:#94A3B8;font-size:11px;")
         layout.addRow("", mode_note)
@@ -439,6 +476,9 @@ class ServiceWidgetMixin:
         self.settings_model_edit.lineEdit().setPlaceholderText("Enter or select a model name")
         default = str(profile.get("default_model") or model)
         self.settings_model_edit.setToolTip(f"Default: {default}. You can enter another model available to this provider.")
+        self.settings_context_combo.setToolTip(
+            f"Automatic uses the existing compression settings. Model context limit: {int(profile.get('context_window_tokens') or 262144):,} tokens."
+        )
         if getattr(self, "_settings_model_profile", None) != profile_id and hasattr(self, "settings_api_key_edit"):
             self.settings_api_key_edit.clear()
             if self._settings_test_profile is None:
@@ -454,6 +494,7 @@ class ServiceWidgetMixin:
         self.settings_fetch_models_button.setEnabled(not testing and not fetching)
         self.settings_model_edit.setEnabled(not testing)
         self.settings_api_key_edit.setEnabled(not fetching)
+        self._update_composer_action()
 
     def _fetch_settings_models(self, *_args):
         if self._settings_catalog_job is not None or self._settings_test_profile is not None:
@@ -539,6 +580,8 @@ class ServiceWidgetMixin:
         self.settings_api_key_edit.clear()
         self._settings_dialog = None
         self.settings_work_mode_combo = None
+        self.settings_vision_box = None
+        self.settings_context_combo = None
 
     def _save_service_settings(self, *_args):
         if self._settings_catalog_job is not None:

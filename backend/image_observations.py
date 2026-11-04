@@ -20,6 +20,7 @@ from PIL import Image, ImageOps
 from backend.file_tools import _ensure_path
 from backend.path_mapping import map_container_to_host
 from backend.platform import secure_path, state_home
+from backend.request_controls import vision_enabled
 
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_PIXELS = 25_000_000
@@ -94,6 +95,8 @@ class ImageObservation:
 
 def view_image(path: str, crop: list[int] | None = None, max_edge: int = 2048) -> ImageObservation:
     """Read a local PNG/JPEG/WebP into the active model; crop uses original pixel bounds."""
+    if not vision_enabled():
+        raise ValueError("Visual inspection is disabled in Settings. No image was read or sent to the model.")
     if not image_capable(os.environ.get("LLM_MODEL", ""), os.environ.get("LLM_BASE_URL", ""), declared_image_input()):
         raise ValueError("The active model route does not declare image input. Select an image-capable profile to view images.")
     if not 256 <= max_edge <= 4096:
@@ -166,6 +169,8 @@ def image_refs(message: BaseMessage) -> list[dict]:
 
 def active_image_occurrences(messages: list[BaseMessage]) -> set[tuple[int, int]]:
     """Only recent evidence in this user turn may consume image tokens."""
+    if not vision_enabled():
+        return set()
     turns = [i for i, msg in enumerate(messages) if msg.additional_kwargs.get("dmri_user_turn")]
     if not turns:
         turns = [i for i, msg in enumerate(messages)
@@ -264,6 +269,7 @@ def project_images(messages: list[BaseMessage], model: str, base_url: str) -> li
         return messages
     active = active_image_occurrences(messages)
     capable = image_capable(model, base_url, declared_image_input())
+    enabled = vision_enabled()
     blocks, result, pending = [], [], set()
     total_bytes = 0
     for i, msg in enumerate(messages):
@@ -276,7 +282,10 @@ def project_images(messages: list[BaseMessage], model: str, base_url: str) -> li
             label = {k: ref.get(k) for k in ("asset_id", "source_path", "original_path", "observed_at", "capture", "width", "height", "crop", "scale_to_original")}
             status = "attached"
             data = None
-            if not capable:
+            if not enabled:
+                status = "visual inspection disabled in Settings; pixels are not included"
+                label = {k: ref.get(k) for k in ("asset_id", "original_path", "observed_at")}
+            elif not capable:
                 status = "unavailable: active model route does not declare image input"
             elif (i, j) not in active:
                 status = "offloaded; pixels are not included. Use view_image on original_path if needed"

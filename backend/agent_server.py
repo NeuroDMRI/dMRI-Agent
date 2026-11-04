@@ -53,6 +53,7 @@ from backend.cancel_state import cancel_generation, request_cancel
 from backend.executor_approval import executor_approval_handler
 from backend.prompt_processing import expand_at_file
 from backend.request_controls import controlled_user_prompt, normalize_protocol_ids, normalize_turn_mode, normalize_work_mode
+from backend.request_controls import vision_enabled, context_budget_tokens, normalize_vision_enabled, normalize_context_budget
 from backend.prompt_cache import apply_prompt_cache_markers
 from backend.llm_content import (
     coerce_visible_content,
@@ -305,6 +306,8 @@ class AgentServer:
         self.input_reader = InputReader()
         self.model_name = _require_env("LLM_MODEL")
         self.work_mode = normalize_work_mode(os.environ.get("DMRI_WORK_MODE", "multi"))
+        self.vision_enabled = vision_enabled()
+        self.context_budget_tokens = context_budget_tokens()
         self.base_system_prompt = get_main_system_prompt(self.work_mode)
         self.history = self._build_initial_history()
         self.tool_specs = build_tools(include_executor=self.work_mode == "multi")
@@ -400,7 +403,8 @@ class AgentServer:
                 self._turn_user_text = processed
                 self._turn_mode = normalize_turn_mode(msg.get("mode"))
                 try:
-                    self._set_work_mode(msg.get("work_mode") or self.work_mode)
+                    settings_changed = self._set_chat_settings(msg)
+                    self._set_work_mode(msg.get("work_mode") or self.work_mode, refresh=settings_changed)
                     protocol_ids = normalize_protocol_ids(msg.get("protocol_ids"))
                 except ValueError as exc:
                     self.emit(error_event(str(exc)).to_dict())
@@ -415,6 +419,8 @@ class AgentServer:
                         "processed": processed,
                         "mode": self._turn_mode,
                         "work_mode": self.work_mode,
+                        "vision_enabled": self.vision_enabled,
+                        "context_budget_tokens": self.context_budget_tokens,
                         "protocol_ids": protocol_ids,
                     },
                 )
@@ -1414,9 +1420,22 @@ class AgentServer:
         )
         return True
 
-    def _set_work_mode(self, value: object) -> None:
+    def _set_chat_settings(self, message: Dict[str, Any]) -> bool:
+        previous_vision = getattr(self, "vision_enabled", vision_enabled())
+        vision = normalize_vision_enabled(previous_vision if message.get("vision_enabled") is None else message["vision_enabled"])
+        previous_budget = getattr(self, "context_budget_tokens", context_budget_tokens())
+        budget = normalize_context_budget(previous_budget if message.get("context_budget_tokens") is None else message["context_budget_tokens"])
+        os.environ["DMRI_VISION_ENABLED"] = "1" if vision else "0"
+        os.environ["DMRI_CONTEXT_BUDGET_TOKENS"] = str(budget)
+        self.vision_enabled, self.context_budget_tokens = vision, budget
+        if not vision:
+            from backend.image_observations import offload_history_images
+            offload_history_images(self.history)
+        return vision != previous_vision
+
+    def _set_work_mode(self, value: object, *, refresh: bool = False) -> None:
         mode = normalize_work_mode(value)
-        if mode == self.work_mode:
+        if mode == self.work_mode and not refresh:
             return
         specs = build_tools(include_executor=mode == "multi")
         bound = self.llm.bind_tools([spec.tool for spec in specs.values()])

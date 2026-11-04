@@ -1,4 +1,5 @@
 import os
+from backend.request_controls import visual_settings_prompt
 from backend.platform import IS_WINDOWS
 from pathlib import Path
 from typing import Optional, Tuple
@@ -98,7 +99,7 @@ def get_system_prompt() -> str:
         rendered = rendered.replace('Shell execution runs in a local runtime with standard shell features (pipes, redirects, `&&`) available.',
             'Shell execution uses native Windows PowerShell 5.1. Use PowerShell syntax; Bash, POSIX commands and `&&` are not assumed available.')
         rendered += "\n\n# Native Windows runtime\n- Slicer tools and Python resources run natively. Shell tools use Windows PowerShell 5.1, not Bash.\n- Linux/macOS shell templates and software are not automatically available. Check software_inventory and report missing platform prerequisites; never substitute another algorithm or silently translate a pipeline.\n- Paths may contain drive letters, spaces and Chinese characters. Pass argument arrays to subprocesses and use the supplied Agent Python.\n"
-    return rendered
+    return rendered + visual_settings_prompt()
 
 
 USER_QUESTION_RULES = """

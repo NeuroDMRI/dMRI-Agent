@@ -15,6 +15,7 @@ from backend.image_observations import image_memory, image_refs, active_image_oc
 from langchain_openai import ChatOpenAI
 
 from backend.model_config import DEFAULT_CONTEXT_WINDOW_TOKENS
+from backend.request_controls import context_budget_tokens
 from backend.protocol_registry import protocol_registry_json
 
 
@@ -311,6 +312,9 @@ def compression_decision(
     model_name = str(getattr(llm, "model_name", "") or "")
     context_window_tokens = token_limit_for_model(model_name)
     trigger_tokens = min(configured_trigger_tokens, context_window_tokens)
+    budget = context_budget_tokens()
+    if budget:
+        trigger_tokens = min(trigger_tokens, budget)
     headroom_tokens = max(0, _int_env("CONTEXT_COMPRESSION_HEADROOM_TOKENS", 20_000))
     effective_trigger_tokens = max(1, trigger_tokens - headroom_tokens)
     if force:

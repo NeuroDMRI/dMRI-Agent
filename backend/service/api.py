@@ -14,12 +14,12 @@ from typing import Any, AsyncIterator, Literal
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from backend.model_config import ModelConfigError, resolve_profile_api_key, validate_model_name
 from backend.project_paths import PROJECT_ROOT, PROJECT_VERSION
 from backend.protocol_registry import iter_protocol_entries
-from backend.request_controls import normalize_protocol_ids
+from backend.request_controls import normalize_protocol_ids, normalize_context_budget
 from backend.user_input import UserInputResponse
 from backend.service.history_store import HistoryError, HistoryNotFound, HistoryStore
 from backend.service.lease_manager import ServiceLeaseManager
@@ -34,7 +34,19 @@ from backend.service.session_manager import (
 )
 
 
-class CreateSessionRequest(BaseModel):
+class ChatSettingsRequest(BaseModel):
+    vision_enabled: bool | None = None
+    context_budget_tokens: int | None = None
+
+    @field_validator("context_budget_tokens", mode="before")
+    @classmethod
+    def validate_context_budget(cls, value):
+        return normalize_context_budget(value) if value is not None else None
+
+
+class CreateSessionRequest(ChatSettingsRequest):
+    vision_enabled: bool = True
+    context_budget_tokens: int = 0
     workspace: str = Field(min_length=1)
     profile_id: str | None = None
     auto_approve_tools: bool = False
@@ -43,7 +55,7 @@ class CreateSessionRequest(BaseModel):
     supports_user_input: bool = False
 
 
-class MessageRequest(BaseModel):
+class MessageRequest(ChatSettingsRequest):
     text: str
     mode: Literal["execute", "plan"] = "execute"
     protocol_ids: list[str] = Field(default_factory=list)
@@ -559,6 +571,8 @@ def create_app(
                 replace_existing=request.replace_existing,
                 work_mode=request.work_mode,
                 supports_user_input=request.supports_user_input,
+                vision_enabled=request.vision_enabled if request.vision_enabled is not None else True,
+                context_budget_tokens=request.context_budget_tokens or 0,
             )
             payload = session.public_dict()
             payload["reused"] = existing is session and not request.replace_existing
@@ -585,6 +599,8 @@ def create_app(
                     "mode": request.mode,
                     "protocol_ids": protocol_ids,
                     "work_mode": request.work_mode,
+                    "vision_enabled": request.vision_enabled,
+                    "context_budget_tokens": request.context_budget_tokens,
                 },
                 turn_id=turn_id,
             )

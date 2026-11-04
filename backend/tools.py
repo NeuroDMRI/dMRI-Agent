@@ -47,6 +47,7 @@ from backend.stage_guard import validate_stage_result_evidence
 from backend.task_routing import is_slicer_instruction
 from backend.truncation import TruncationPolicy, formatted_truncate_text
 from backend.image_observations import view_image
+from backend.request_controls import vision_enabled
 from backend.user_input import request_user_input, current_user_input_handler
 from backend.slicer_tools import (
     mcp_slicer_capture_screenshot,
@@ -1661,7 +1662,7 @@ def build_tools(
         allowed = set(_allowed_tools_for_role(config, role))
         if allowed:
             tools = [spec for spec in tools if spec.tool.name in allowed]
-    return {spec.tool.name: spec for spec in tools}
+    return {spec.tool.name: spec for spec in tools if spec.tool.name != "view_image" or vision_enabled()}
 _EXEC_SESSIONS: Dict[str, Any] = {}
 _EXEC_SESSIONS_LOCK = threading.Lock()
 

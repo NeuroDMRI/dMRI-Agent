@@ -472,6 +472,14 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         layout.addLayout(self.model_controls_layout)
         saved = str(slicer.app.userSettings().value("DMRIAgent/WorkMode", "single") or "single")
         self._work_mode = saved if saved in {"single", "multi"} else "single"
+        settings = slicer.app.userSettings()
+        self._vision_enabled = str(settings.value("DMRIAgent/VisionEnabled", True)).lower() not in {"0", "false", "off"}
+        try:
+            self._context_budget_tokens = int(settings.value("DMRIAgent/ContextBudgetTokens", 0))
+        except (TypeError, ValueError):
+            self._context_budget_tokens = 0
+        if self._context_budget_tokens != 0 and not 32768 <= self._context_budget_tokens <= 2097152:
+            self._context_budget_tokens = 0
         self.auto_approve_box.setToolTip("Automatically approve future operations in this chat.")
         self.model_controls_layout.addWidget(self.auto_approve_box)
         return frame
@@ -485,6 +493,28 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         if combo is not None:
             blocked = combo.blockSignals(True)
             combo.setCurrentIndex(combo.findData(self._work_mode))
+            combo.blockSignals(blocked)
+
+    def _on_vision_selected(self, enabled):
+        busy = self._awaiting_response or self.pending_approval is not None or self._cancel_pending
+        if not busy:
+            self._vision_enabled = bool(enabled)
+            slicer.app.userSettings().setValue("DMRIAgent/VisionEnabled", self._vision_enabled)
+        box = getattr(self, "settings_vision_box", None)
+        if box is not None:
+            blocked = box.blockSignals(True)
+            box.setChecked(self._vision_enabled)
+            box.blockSignals(blocked)
+
+    def _on_context_budget_selected(self, tokens):
+        busy = self._awaiting_response or self.pending_approval is not None or self._cancel_pending
+        if not busy and (tokens == 0 or 32768 <= tokens <= 2097152):
+            self._context_budget_tokens = tokens
+            slicer.app.userSettings().setValue("DMRIAgent/ContextBudgetTokens", tokens)
+        combo = getattr(self, "settings_context_combo", None)
+        if combo is not None:
+            blocked = combo.blockSignals(True)
+            combo.setCurrentIndex(combo.findData(self._context_budget_tokens))
             combo.blockSignals(blocked)
 
     def _build_chat_resize_handle(self):
@@ -906,9 +936,10 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             self._awaiting_response or self.pending_approval is not None
         )
         self.llm_mode_combo.setEnabled(not busy and not self._cancel_pending)
-        mode_combo = getattr(self, "settings_work_mode_combo", None)
-        if mode_combo is not None:
-            mode_combo.setEnabled(not busy and not self._cancel_pending)
+        for name in ("settings_work_mode_combo", "settings_vision_box", "settings_context_combo"):
+            control = getattr(self, name, None)
+            if control is not None:
+                control.setEnabled(not busy and not self._cancel_pending)
         action = "stop" if busy else "send"
         if getattr(self, "_composer_action", None) != action:
             self._composer_action = action
@@ -1133,6 +1164,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
                 lambda exc: self._dispatch_error(exc, generation),
                 llm_mode=str(self.llm_mode_combo.itemData(self.llm_mode_combo.currentIndex) or "remote"),
                 work_mode=self._work_mode,
+                vision_enabled=self._vision_enabled,
+                context_budget_tokens=self._context_budget_tokens,
             )
             self.logic.set_auto_approve(bool(self.auto_approve_box.checked))
         except ServiceError as exc:
@@ -1245,7 +1278,9 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             if not self.on_start_session():
                 return
         try:
-            self.logic.send_message(text, work_mode=self._work_mode)
+            self.logic.send_message(text, work_mode=self._work_mode,
+                                    vision_enabled=self._vision_enabled,
+                                    context_budget_tokens=self._context_budget_tokens)
         except ServiceError as exc:
             slicer.util.errorDisplay(str(exc))
             return

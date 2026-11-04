@@ -138,6 +138,14 @@ without clearing history. Slicer defaults to Single role and remembers your
 choice; the backend API retains Multi role as its compatibility default.
 Model switching remains a separate action that starts a new chat.
 
+The same Settings dialog includes **Vision** (on by default) and **Context length**.
+Turning Vision off prevents image inspection and image attachment to model requests,
+including older screenshots. Requested screenshot files can still be saved.
+Choose Automatic to keep the existing context policy, or a smaller token budget
+to summarize older messages sooner; the model's context limit still applies.
+These chat options save automatically and take effect on the next message in
+both work modes, without clearing the conversation.
+
 When a material choice is unresolved, either role can ask through the same
 question card: select an option or type an answer, then click **Continue**.
 Auto approve never answers questions. Manual editing can take place in Slicer

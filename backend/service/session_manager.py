@@ -23,6 +23,7 @@ from backend.project_paths import PROJECT_ROOT
 from backend.rollout_log import iso_ts, project_log_key, redact_log_value, resolve_log_root, write_jsonl
 from backend.service.scene_auth import derive_scene_auth_token
 from backend.user_input import validate_response
+from backend.request_controls import normalize_context_budget, normalize_vision_enabled
 
 
 class SessionError(RuntimeError):
@@ -49,6 +50,8 @@ class ManagedSession:
     process: asyncio.subprocess.Process
     created_at: str
     work_mode: str = "multi"
+    vision_enabled: bool = True
+    context_budget_tokens: int = 0
     events: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=4000))
     subscribers: set[asyncio.Queue[dict[str, Any]]] = field(default_factory=set)
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
@@ -70,6 +73,8 @@ class ManagedSession:
             "workspace": str(self.workspace),
             "profile_id": self.profile_id,
             "work_mode": self.work_mode,
+            "vision_enabled": self.vision_enabled,
+            "context_budget_tokens": self.context_budget_tokens,
             "created_at": self.created_at,
             "closed": self.closed,
             "return_code": self.return_code,
@@ -164,9 +169,13 @@ class SessionManager:
         replace_existing: bool = False,
         work_mode: str = "multi",
         supports_user_input: bool = False,
+        vision_enabled: bool = True,
+        context_budget_tokens: int = 0,
     ) -> ManagedSession:
         from backend.request_controls import normalize_work_mode
         work_mode = normalize_work_mode(work_mode)
+        vision_enabled = normalize_vision_enabled(vision_enabled)
+        context_budget_tokens = normalize_context_budget(context_budget_tokens)
         if self._shutting_down:
             raise SessionError("service is shutting down")
         workspace_path = Path(workspace).expanduser().resolve()
@@ -188,6 +197,8 @@ class SessionManager:
                 auto_approve_tools=auto_approve_tools,
                 work_mode=work_mode,
                 supports_user_input=supports_user_input,
+                vision_enabled=vision_enabled,
+                context_budget_tokens=context_budget_tokens,
             )
 
     async def _spawn_session(
@@ -198,6 +209,8 @@ class SessionManager:
         auto_approve_tools: bool,
         work_mode: str = "multi",
         supports_user_input: bool = False,
+        vision_enabled: bool = True,
+        context_budget_tokens: int = 0,
     ) -> ManagedSession:
         config = self.model_config()
         profile = config.select(profile_id)
@@ -224,6 +237,8 @@ class SessionManager:
         )
         environment["PYTHONUNBUFFERED"] = "1"
         environment["DMRI_WORK_MODE"] = work_mode
+        environment["DMRI_VISION_ENABLED"] = "1" if vision_enabled else "0"
+        environment["DMRI_CONTEXT_BUDGET_TOKENS"] = str(context_budget_tokens)
         environment["DMRI_USER_INPUT_ENABLED"] = "1" if supports_user_input else "0"
         environment["DMRI_MODEL_CONFIG"] = str(config.path)
         environment["DMRI_SECRETS_FILE"] = str(self.secrets.path)
@@ -250,6 +265,8 @@ class SessionManager:
             process=process,
             created_at=datetime.now(timezone.utc).isoformat(),
             work_mode=work_mode,
+            vision_enabled=vision_enabled,
+            context_budget_tokens=context_budget_tokens,
             supports_user_input=supports_user_input,
             log_secrets=tuple(self.secrets.load().values()) + (
                 derive_scene_auth_token(environment["DMRI_SERVICE_TOKEN"], session_id),
@@ -302,20 +319,29 @@ class SessionManager:
                     "review its pending plan before sending a new message."
                 )
             previous_work_mode = session.work_mode
+            previous_vision = session.vision_enabled
+            previous_budget = session.context_budget_tokens
             work_mode = normalize_work_mode(payload.get("work_mode") or previous_work_mode)
+            vision = normalize_vision_enabled(previous_vision if payload.get("vision_enabled") is None else payload["vision_enabled"])
+            budget = normalize_context_budget(previous_budget if payload.get("context_budget_tokens") is None else payload["context_budget_tokens"])
             session.work_mode = work_mode
+            session.vision_enabled = vision
+            session.context_budget_tokens = budget
             session.phase = "running"
             session.current_turn_id = turn_id
             session.current_plan_id = None
         try:
             await self.send_payload(
                 session_id,
-                {**dict(payload), "type": "user_input", "turn_id": turn_id, "work_mode": work_mode},
+                {**dict(payload), "type": "user_input", "turn_id": turn_id, "work_mode": work_mode,
+                 "vision_enabled": vision, "context_budget_tokens": budget},
             )
         except Exception:
             async with self._lock:
                 if session.current_turn_id == turn_id and session.phase == "running":
                     session.work_mode = previous_work_mode
+                    session.vision_enabled = previous_vision
+                    session.context_budget_tokens = previous_budget
                     self._reset_turn(session)
             raise
         return turn_id

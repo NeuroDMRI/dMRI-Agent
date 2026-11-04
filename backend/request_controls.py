@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+import os
 from typing import Literal
 
 from backend.protocol_registry import iter_protocol_entries
@@ -10,6 +11,38 @@ from backend.protocol_manager import PROTOCOL_ID_RE
 TurnMode = Literal["execute", "plan"]
 WorkMode = Literal["single", "multi"]
 MAX_SELECTED_PROTOCOLS = 8
+
+
+def vision_enabled() -> bool:
+    return os.environ.get("DMRI_VISION_ENABLED", "1").strip().lower() not in {"0", "false", "off"}
+
+
+def normalize_vision_enabled(value: object) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError("vision_enabled must be true or false")
+    return value
+
+
+def normalize_context_budget(value: object) -> int:
+    if type(value) is not int or (value != 0 and not 32768 <= value <= 2097152):
+        raise ValueError("context_budget_tokens must be 0 (automatic) or an integer from 32768 to 2097152")
+    return value
+
+
+def context_budget_tokens() -> int:
+    return normalize_context_budget(int(os.environ.get("DMRI_CONTEXT_BUDGET_TOKENS", "0")))
+
+
+def visual_settings_prompt() -> str:
+    if vision_enabled():
+        return ""
+    return (
+        "\n\nVisual inspection is disabled in the user's settings. Do not open images or claim to have "
+        "inspected their pixels. Use scene state, module results and numeric checks instead. "
+        "Capture or export screenshots only when the user's requested deliverables require them. "
+        "Do not bypass this setting with another tool or provider. If actual visual inspection is "
+        "essential, explain the limitation; do not repeatedly ask to enable it."
+    )
 
 
 def normalize_turn_mode(value: object) -> TurnMode:

@@ -1,5 +1,9 @@
 # Inspect the actual display
 
+Respect Settings > Vision. When disabled, use scene and numerical checks, without
+claiming pixel inspection. Capture only requested screenshot deliverables; do not
+bypass the setting or repeatedly ask to enable it.
+
 Use vision when appearance matters: an empty or saturated FA view, unexpected
 layers, hidden/clipped fibers, ROI coverage, apparent overlay displacement,
 module-panel state, or comparison before and after a display change. Combine
