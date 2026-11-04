@@ -22,6 +22,9 @@ beyond the relevant reference and focused installed help.
 | Verify a run or plan a combined scenario | [Task composition and evidence](topics/composition.md) (`code_templates/topics/composition.md`) | Only the operation topics required by the input gaps |
 | A bounded operation failed | [Troubleshooting](topics/troubleshooting.md) (`code_templates/topics/troubleshooting.md`) | The exact module's missing parameter or help excerpt |
 
+For a worked illustration only: [Optional cases](examples/INDEX.md)
+(`code_templates/examples/INDEX.md`). Choose one; known operations need no case.
+
 ## Lookup policy
 
 - Known task: take its direct route. Unknown module: inspect that module; do not

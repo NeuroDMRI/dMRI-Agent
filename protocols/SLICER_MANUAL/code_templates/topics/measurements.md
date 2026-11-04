@@ -1,8 +1,8 @@
 # Quantitative region measurements
 
-"Compare the left and right FA" asks for measurements of the underlying FA
-values. Brightness, screenshots and a fiber's display color are not numeric FA
-samples and do not establish tissue damage.
+Quantitative comparisons require measurements of the underlying scalar values.
+Brightness, screenshots and a fiber's display color are not numeric samples and
+do not establish tissue damage. Resolve the requested quantity and regions first.
 
 ## Resolve inputs and measurement meaning
 

@@ -37,9 +37,9 @@ If the requested region is absent, explain the evidence and choose only a method
 supported by the task; another nonempty label is not an interchangeable fallback.
 
 For a missing anatomical ROI, first check the established segmentation method,
-weights and runtime. A threshold/direction heuristic or geometric midline slab is
-only a candidate unless its anatomical extent has been independently reviewed
-for this subject. A screenshot can help review an overlay; the model's visual
+weights and runtime. A heuristic or geometric region remains a candidate until
+its anatomical extent has been independently validated for this subject.
+A screenshot can help review an overlay; the model's visual
 impression alone does not supply that validation. Keep unverified candidates
 explicitly named as such, and do not feed them into an anatomical result as though
 they were a validated parcellation. If manual delineation is the appropriate

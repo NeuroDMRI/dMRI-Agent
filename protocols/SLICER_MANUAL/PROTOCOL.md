@@ -15,10 +15,11 @@ type: supplement
 
 ## Scope
 
-Use for Slicer guidance and interaction across module families and extensions.
-This supplement supplies operating methods, not a replacement scientific pipeline.
-Interface-only questions do not require running a processing pipeline. For data
-processing, retain the selected pipeline's algorithms, order and user overrides.
+Use across Slicer module families and extensions; resolve unfamiliar modules
+through installed help and interfaces. Route by requested effects, not case
+names. Retain the selected processing Protocol's algorithms, order and user
+overrides; interface-only tasks need no pipeline. Examples are optional
+illustrations, not defaults.
 
 Reply in ordinary clinical language. Discover IDs, labels and installed controls
 from the scene; ask only when intent or data identity remains ambiguous.
@@ -68,8 +69,8 @@ outputs. Separate technical, spatial and anatomical conclusions. A screenshot
 path proves capture only; do not claim visual inspection without image input.
 For display-only tasks verify visibility and presentation; do not declare anatomy
 normal or a clinical result correct from these screenshots.
-Before assessing regional tractography readiness, read the linked tractography
-and region references; preserve the user's relationship during QC.
+For readiness/QC, read the relevant operation reference and resolve missing
+inputs. Apply the user's conditions, not extra requirements inferred from a case.
 
 ## Failure Boundaries
 
@@ -86,7 +87,6 @@ selected pixels to the active model under the existing approval settings.
 
 ## Test Contract
 
-Validate registration, strict package structure, all linked resources, small entry
-and leaf sizes, focused retrieval, and native module/parameter lookup. Exercise
-visible panel preparation without execution in Slicer. Scene and scenario checks
-must use actual state/evidence; examples do not establish anatomical correctness.
+Validate Protocol registration, strict packaging, resource links, retrieval budgets
+and native module/parameter lookup. Verify visible preparation without execution.
+Scene checks require actual evidence; examples do not establish anatomical correctness.

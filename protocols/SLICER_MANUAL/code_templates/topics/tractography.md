@@ -20,8 +20,9 @@ filter trajectories. Pass-through selection is not endpoint selection. Do not
 silently add a bilateral, endpoint, length or tract-name requirement. Streamlines
 are computational estimates, not proof of every biological connection.
 These distinctions also govern readiness/QC: absent endpoint, exclusion or
-density conditions are not defects in a pass-through request. Counts or a broad
-fan shape alone cannot prove failure; check which bundles are actually displayed.
+density conditions are not defects in a pass-through request. Counts or display
+shape alone cannot establish success or failure; verify the requested relationship
+and which datasets are actually displayed.
 
 Endpoint connections require one endpoint in A and the other in B, in either
 direction. AND pass-through or A-seeding with a B waypoint is insufficient.
@@ -51,10 +52,9 @@ wording.
 7. Verify retained full streamlines against the requested condition, inspect
    counts and data arrays, then present the reference, ROI and fibers together.
 
-Do not invent an anatomical ROI from midline coordinates, FA/direction thresholds
-or connected components. A plausible screenshot does not validate it. Resolve
-missing segmentation prerequisites first. Explicitly authorized candidate-based
-demonstrations must label regions and fibers as provisional, not anatomical success.
+Do not treat a convenient numerical or geometric mask as an established anatomical
+region. Resolve missing segmentation prerequisites first. An explicitly requested
+candidate demonstration must identify anatomical validation as incomplete.
 
 Verify the filter's input representation: multiple labels do not imply support
 for multiple independent masks. For overlapping ROIs, use verified encoding or
@@ -74,4 +74,4 @@ counts, transforms and saved output paths. Check inclusion independently where
 feasible; endpoint-only checks can miss a fiber crossing a region between points.
 An empty result is reportable evidence, not permission to change the ROI.
 
-Apply this plan to any region, including CC; atlas labels are not universal.
+Apply this plan to any region; atlas labels are not universal.

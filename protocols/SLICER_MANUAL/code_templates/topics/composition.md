@@ -28,6 +28,11 @@ These are composable patterns. A new module or anatomical target should be
 resolved through the installed interfaces and the same contracts, rather than
 requiring a new hardcoded scenario branch.
 
+If translating a combined request remains unclear, choose one illustration from
+[optional cases](../examples/INDEX.md) (`code_templates/examples/INDEX.md`).
+Transfer its decision pattern, not its anatomical target or incidental choices.
+A matching case is not required: combine the relevant operations for a new task.
+
 ## Lightweight evidence
 
 For each meaningful operation retain: purpose, module/method, input IDs and
