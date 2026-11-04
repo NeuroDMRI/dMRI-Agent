@@ -63,7 +63,7 @@ an imaging workflow.
 
 [![Preview: sample DWI to CC-region streamlines](https://raw.githubusercontent.com/azurezhangwei/dMRI-Agent/main/assets/dwi-cc-demo-preview.gif)](https://github.com/azurezhangwei/dMRI-Agent/raw/refs/heads/main/assets/dwi-cc-demo.mp4)
 
-**[Watch the English demo (2:30, MP4)](https://github.com/azurezhangwei/dMRI-Agent/raw/refs/heads/main/assets/dwi-cc-demo.mp4)**
+**[Watch the English demo (2:26, MP4)](https://github.com/azurezhangwei/dMRI-Agent/raw/refs/heads/main/assets/dwi-cc-demo.mp4)**
 — a real DeepSeek Flash run from sample DWI to FA, ROI-seeded UKF tractography
 and a saved 3D scene. The Agent asks how to obtain the ROI, then continues from
 a user-provided segmentation in Slicer. English captions; ROI loading and pauses
