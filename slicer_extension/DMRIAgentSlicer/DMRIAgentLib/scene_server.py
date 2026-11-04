@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import inspect
+import os
 import socket
 import threading
 from dataclasses import dataclass
@@ -175,6 +176,10 @@ def scene_port_from_environment(environ, default: int = 2016) -> int:
 def scene_port_available(port: int) -> bool:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            # Match Slicer's POSIX listener: closed sessions may leave TIME_WAIT
+            # connections. Windows reuse can share an active port, so avoid it.
+            if os.name != "nt":
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind(("127.0.0.1", port))
         return True
     except OSError:

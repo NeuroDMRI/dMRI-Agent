@@ -54,11 +54,10 @@ local; after reopening a saved scene resolve identities again from authorized
 inputs and provenance, rather than trusting old IDs.
 Scene-tool calls do not share ordinary Python variables. Resolve saved node IDs
 again in each call; do not rely on a variable created by an earlier call.
-The execution wrapper also separates top-level locals from globals. For code
-with helper functions or comprehensions that use local variables, put the work
-and its imports inside one function, then set `__execResult = that_function()`.
-This gives nested expressions a consistent Python scope without changing the
-shared Slicer namespace.
+Each call uses one isolated Python namespace: imports, functions and
+comprehensions can refer to variables defined earlier in that call. Set
+`__execResult` to the concise result. Use scene nodes for durable state rather
+than modifying the shared Slicer Python namespace.
 
 Record subject/session, source file if known, space, transform, class and intended
 role for each selected node. Missing provenance is uncertainty, not permission

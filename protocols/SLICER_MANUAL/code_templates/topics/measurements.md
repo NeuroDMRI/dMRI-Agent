@@ -28,6 +28,36 @@ resolve the segmentation, scalar volume, enabled statistics and output table.
 A segmentation input may require converting selected labelmap regions first.
 Do not assume statistics are enabled merely because the module is open.
 
+For a simple mean, the reference-volume helper below provides a mask on the
+scalar grid, including parent transforms, without altering the original ROI.
+Resolve `segmentation`, `volume` and exact `segment_ids` before calling it;
+do not strip an existing alignment or treat its presence alone as ambiguity.
+Ask about alignment only when its intended mapping is unresolved.
+
+```python
+def measure_regions(segmentation, volume, segment_ids):
+    import numpy as np
+    import slicer
+    data = slicer.util.arrayFromVolume(volume)
+    rows = []
+    for sid in segment_ids:
+        mask = slicer.util.arrayFromSegmentBinaryLabelmap(segmentation, sid, volume)
+        values = data[mask > 0]
+        finite = np.isfinite(values)
+        rows.append({"segment_id": sid, "count": int(values.size),
+                     "invalid_count": int((~finite).sum()),
+                     "mean": float(values.mean(dtype=np.float64))
+                     if values.size and finite.all() else None})
+    return rows
+
+__execResult = measure_regions(segmentation, volume, segment_ids)
+```
+
+A null mean requires resolving empty coverage or invalid values, not silently
+excluding them. The helper retains zeros. For `SegmentStatistics`, result keys
+are tuples such as `(segment_id, "ScalarVolumeSegmentStatisticsPlugin.mean")`,
+not nested dictionaries. Inspect the installed logic for other statistics.
+
 For each requested region report the requested statistic, valid voxel count,
 units, input identity and any explicitly chosen exclusion rule. Preserve the
 quantitative volume. Export a table when requested; do not require a destination

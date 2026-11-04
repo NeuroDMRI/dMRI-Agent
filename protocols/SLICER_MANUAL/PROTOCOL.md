@@ -47,8 +47,9 @@ validating its result. Return relevant node IDs and saved paths when produced.
 1. Load `code_templates/INDEX.md` for routing. Do not load every reference or
    generate an exhaustive module/schema inventory.
 2. Copy the literal resource path beside each link, e.g.
-   `code_templates/topics/modules.md`. Load **one topic** and, when needed, **one module card**
-   from its explicit links. Stop reading once the operation can be grounded.
+   `code_templates/topics/modules.md`. Before each operation, load **its topic**
+   and, if needed, **its module card**. For combined tasks, repeat only for the
+   other requested operations.
 3. Use `run_slicer_module(action="inspect", module=...)` for a specific module.
    If its compact response omits needed fields, use the focused parameter reader
    described in the module topic; fetch one parameter or a small page.
@@ -68,6 +69,8 @@ outputs. Separate technical, spatial and anatomical conclusions. A screenshot
 path proves capture only; do not claim visual inspection without image input.
 For display-only tasks verify visibility and presentation; do not declare anatomy
 normal or a clinical result correct from these screenshots.
+Once requested content is visible and verified, save and finish; avoid unrequested
+cosmetic iterations.
 For readiness/QC, read the relevant operation reference and resolve missing
 inputs. Apply the user's conditions, not extra requirements inferred from a case.
 

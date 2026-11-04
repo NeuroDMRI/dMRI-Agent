@@ -423,14 +423,16 @@ import traceback
 _dmri_user_code = {user_code_json}
 _dmri_stdout = io.StringIO()
 _dmri_stderr = io.StringIO()
-_dmri_locals = {{}}
+_dmri_locals = {{key: value for key, value in globals().items()
+                if key != "__execResult" and not key.startswith("_dmri_")}}
 _dmri_error = None
 _dmri_global_had_exec_result = "__execResult" in globals()
 _dmri_prev_exec_result = globals().get("__execResult")
 
 with contextlib.redirect_stdout(_dmri_stdout), contextlib.redirect_stderr(_dmri_stderr):
     try:
-        exec(_dmri_user_code, globals(), _dmri_locals)
+        # One isolated namespace preserves normal function/comprehension lookup.
+        exec(_dmri_user_code, _dmri_locals, _dmri_locals)
     except Exception:
         _dmri_error = traceback.format_exc()
 

@@ -27,6 +27,11 @@ single view to certify registration, anatomy or clinical findings.
    and call `view_image` on the new image. Compare captures with matching views
    and scales; identify changed slice/camera/opacity settings.
 
+Stop when the requested content is visible and state checks pass. Usually one
+initial capture and one verification suffice. Further captures require a specific
+unresolved defect; do not iterate over cosmetic camera/color alternatives or
+rebuild scene objects for an unrequested presentation change.
+
 ## Detail and historical evidence
 
 The image tool retains an immutable original and a bounded request image.

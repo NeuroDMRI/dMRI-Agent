@@ -7,8 +7,7 @@ Input DWI, `maskFile` and `seedsFile` have distinct roles. The tracking mask
 constrains propagation; the seed labelmap specifies starting regions, with
 `seedLabels` selecting its values. Inspect alternative seeding/stopping options
 and their precedence in the installed schema, not merely filled GUI controls.
-An unspecified seed input may be intentionally absent in the installed schema;
-do not silently populate it with the tracking mask during a prepare-only task.
+Do not populate an intentionally unspecified seed with the tracking mask.
 
 Controls such as `numTensor`, `seedsPerVoxel`, `stoppingFA`, `stoppingThreshold`
 and step/length settings affect scientific behavior or workload. Preserve the
@@ -33,6 +32,10 @@ For an extracted binary ROI, inclusion normally selects label 1. A union of
 anatomical sublabels differs from requiring every sublabel as a waypoint. Empty
 exclusions mean no unrequested exclusion. This interface does not implement an
 endpoint-only requirement merely by listing an inclusion label.
+
+Sampling can miss brief ROI crossings. Before claiming complete inclusion,
+follow [selection validation](../topics/selection-validation.md)
+(`code_templates/topics/selection-validation.md`).
 
 For staged selection, verify how the installed implementation represents no
 inclusion restriction; an empty list and background label 0 are not interchangeable.

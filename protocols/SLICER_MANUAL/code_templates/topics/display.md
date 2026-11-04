@@ -30,6 +30,8 @@ orientation. Use known RAS positions or the ROI's physical center to navigate.
 `sliceNode.SetSliceVisible(True)` shows that slice plane in 3D;
 `GetSliceVisible()` reads it back. This is distinct from slice intersection lines
 or a model's 2D visibility. Do not search intersection APIs for this operation.
+Keep native slice planes. If hidden, inspect the slice model display's
+`Visibility3D` and opacity; do not substitute a textured/scalar-colored mesh.
 Resolve the requested orientation from `GetOrientationString()`, not view color.
 For "only this plane", hide the other slice planes with `SetSliceVisible(False)`.
 Use `JumpSliceByCentering(r, a, s)` with a verified world-space target to position

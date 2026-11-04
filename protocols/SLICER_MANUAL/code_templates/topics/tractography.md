@@ -68,10 +68,11 @@ or explicit task justifies an override.
 
 ## Acceptance
 
-Record the source tractogram or tracking method, region provenance, resolved
-labels, boolean/endpoint conditions, sampling/tolerance settings, input/output
-counts, transforms and saved output paths. Check inclusion independently where
-feasible; endpoint-only checks can miss a fiber crossing a region between points.
-An empty result is reportable evidence, not permission to change the ROI.
+Record source/method, region provenance, labels, boolean/endpoint conditions,
+sampling/tolerance, counts, transforms and saved paths. For small ROIs or complete
+inclusion, load [selection validation](selection-validation.md)
+(`code_templates/topics/selection-validation.md`): check missed crossings and
+sampling stability, not only retained fibers. Empty results do not authorize
+changing the ROI.
 
 Apply this plan to any region; atlas labels are not universal.
