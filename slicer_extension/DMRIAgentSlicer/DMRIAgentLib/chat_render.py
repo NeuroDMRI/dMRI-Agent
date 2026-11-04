@@ -39,13 +39,16 @@ def _image_preview(ref: dict, index: int, available_width: int) -> str:
     with path.open("rb") as stream:
         header = stream.read(24)
     width, height = struct.unpack(">II", header[16:24])
-    shown_width = min(280, width, max(1, available_width))
-    shown_height = max(1, round(height * shown_width / max(1, width)))
+    scale = min(1.0, min(96, max(1, available_width)) / max(1, width), 64 / max(1, height))
+    shown_width, shown_height = max(1, round(width * scale)), max(1, round(height * scale))
     timestamp = html.escape(str((ref.get("capture") or {}).get("captured_at") or ref.get("observed_at") or ""))
-    return (f'<p style="margin:8px 0 4px;"><a href="image:{index}"><img src="{html.escape(path.as_uri(), quote=True)}" '
-            f'width="{shown_width}" height="{shown_height}" /></a></p>'
-            f'<p style="margin:0 0 12px;color:#94A3B8;font-size:11px;">'
-            f'{_link(f"image:{index}", "Saved capture · enlarge")} · {timestamp}</p>')
+    return ('<table cellspacing="0" cellpadding="0" style="margin:6px 0 10px;"><tr>'
+            f'<td width="{shown_width + 10}" valign="middle"><a href="image:{index}" title="{timestamp}">'
+            f'<img src="{html.escape(path.as_uri(), quote=True)}" alt="Screenshot" '
+            f'width="{shown_width}" height="{shown_height}" /></a></td>'
+            '<td valign="middle"><p style="margin:0;color:#94A3B8;font-size:11px;">'
+            f'{_link(f"image:{index}", "Screenshot")}<br/>'
+            f'{_link(f"image:{index}", "Open full size")}</p></td></tr></table>')
 
 
 def _link(target: str, label: str) -> str:

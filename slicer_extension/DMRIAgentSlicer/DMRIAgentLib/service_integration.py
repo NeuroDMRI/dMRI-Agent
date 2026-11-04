@@ -319,7 +319,7 @@ class ServiceWidgetMixin:
         return super().handle_event(payload)
 
     def on_service_settings(self, *_args):
-        if self._awaiting_response or self.pending_approval is not None:
+        if self._awaiting_response or self.pending_approval is not None or self._cancel_pending:
             slicer.util.infoDisplay("Stop the current task before changing workspace or model settings.")
             return
         if getattr(self, "_settings_dialog", None) is not None:
@@ -388,6 +388,20 @@ class ServiceWidgetMixin:
         self.settings_api_key_edit.setEchoMode(qt.QLineEdit.Password)
         self.settings_api_key_edit.setPlaceholderText("Leave blank to keep the saved key")
         layout.addRow("API key", self.settings_api_key_edit)
+        self.settings_work_mode_combo = qt.QComboBox()
+        self.settings_work_mode_combo.setAccessibleName("Work mode")
+        self.settings_work_mode_combo.addItem("Single role — direct Slicer assistance", "single")
+        self.settings_work_mode_combo.addItem("Multi role — delegate processing stages", "multi")
+        self.settings_work_mode_combo.setCurrentIndex(self.settings_work_mode_combo.findData(self._work_mode))
+        self.settings_work_mode_combo.connect(
+            "currentIndexChanged(int)",
+            lambda index: self._on_work_mode_selected(str(self.settings_work_mode_combo.itemData(index))),
+        )
+        layout.addRow("Work mode", self.settings_work_mode_combo)
+        mode_note = qt.QLabel("Saved automatically. Applies to your next message and keeps this chat.")
+        mode_note.setWordWrap(True)
+        mode_note.setStyleSheet("color:#94A3B8;font-size:11px;")
+        layout.addRow("", mode_note)
         self.settings_status_label = qt.QLabel("")
         self.settings_status_label.setWordWrap(True)
         self.settings_status_label.setMinimumHeight(self.settings_status_label.fontMetrics().lineSpacing() * 2)
@@ -519,6 +533,7 @@ class ServiceWidgetMixin:
         self._settings_catalog_job = None
         self.settings_api_key_edit.clear()
         self._settings_dialog = None
+        self.settings_work_mode_combo = None
 
     def _save_service_settings(self, *_args):
         if self._settings_catalog_job is not None:

@@ -112,12 +112,18 @@ class DMRIAgentSlicer(ScriptedLoadableModule):
             manager.stop()
 
 class ChatWheelFilter(qt.QObject):
-    def __init__(self, transcript, reflow):
+    def __init__(self, transcript, reflow, fit):
         super().__init__()
         self.transcript = transcript
         self.reflow = reflow
+        self.fit = fit
+        self.fit_viewport = None
 
     def eventFilter(self, watched, event):
+        if watched == self.fit_viewport:
+            if event.type() == qt.QEvent.Resize:
+                self.fit()
+            return False
         if event.type() == qt.QEvent.Resize and event.size().width() != event.oldSize().width():
             self.reflow()
         if event.type() != qt.QEvent.Wheel:
@@ -193,6 +199,10 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._transcript_render_timer.setSingleShot(True)
         self._transcript_render_timer.setInterval(100)
         self._transcript_render_timer.connect("timeout()", self.render_transcript)
+        self._chat_fit_timer = qt.QTimer()
+        self._chat_fit_timer.setSingleShot(True)
+        self._chat_fit_timer.setInterval(0)
+        self._chat_fit_timer.connect("timeout()", self._fit_initial_chat_height)
         self._transcript_scroll_pending = False
         self._transcript_render_revision = 0
         self.current_stream_index: Optional[int] = None
@@ -210,7 +220,9 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.connection_card = self._build_connection_card()
         self.session_controls = self._build_session_controls()
         self.chat_card = self._build_chat_card()
-        self._chat_wheel_filter = ChatWheelFilter(self.transcript, self._transcript_render_timer.start)
+        self._chat_wheel_filter = ChatWheelFilter(
+            self.transcript, self._transcript_render_timer.start, self._chat_fit_timer.start,
+        )
         for widget in (self.transcript, self.transcript.viewport()):
             widget.installEventFilter(self._chat_wheel_filter)
         self.workspace_card = self._build_workspace_card()
@@ -275,6 +287,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._remove_chat_event_filters()
         if hasattr(self, "_transcript_render_timer"):
             self._transcript_render_timer.stop()
+        if hasattr(self, "_chat_fit_timer"):
+            self._chat_fit_timer.stop()
         if hasattr(self, "_event_timer") and self._event_timer is not None:
             self._event_timer.stop()
         if hasattr(self, "_status_timer") and self._status_timer is not None:
@@ -287,6 +301,11 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         # PythonQt must not call Python event filters during interpreter teardown.
         wheel_filter = getattr(self, "_chat_wheel_filter", None)
         if wheel_filter is not None:
+            if wheel_filter.fit_viewport is not None:
+                try:
+                    wheel_filter.fit_viewport.removeEventFilter(wheel_filter)
+                except RuntimeError:
+                    pass
             try:
                 self.transcript.removeEventFilter(wheel_filter)
                 self.transcript.viewport().removeEventFilter(wheel_filter)
@@ -422,11 +441,6 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             QFrame#SessionControlsFrame QCheckBox::indicator:checked { background:#0284C7; border-color:#38BDF8; }
             QComboBox#ModelProfileCombo { background:#0F172A; color:#E2E8F0; border:1px solid #475569;
               border-radius:5px; padding:4px 6px; }
-            QToolButton#WorkModeButton { background:#162237; color:#CBD5E1; border:1px solid #334155;
-              border-radius:5px; padding:5px 8px; font-size:12px; font-weight:400; }
-            QToolButton#WorkModeButton:checked { background:#203D56; color:#DBEAFE; border-color:#60A5FA; }
-            QToolButton#WorkModeButton:hover { border-color:#38BDF8; }
-            QToolButton#WorkModeButton:disabled { color:#64748B; border-color:#334155; }
         """)
         layout = qt.QVBoxLayout(frame)
         layout.setContentsMargins(10, 8, 10, 8)
@@ -441,44 +455,25 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         )
         self.llm_mode_combo.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
         self.llm_mode_combo.setSizeAdjustPolicy(qt.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.llm_mode_combo.setMinimumContentsLength(12)
+        self.llm_mode_combo.setMinimumContentsLength(8)
         self.model_controls_layout.addWidget(self.llm_mode_combo, 1)
         layout.addLayout(self.model_controls_layout)
-        mode_row = qt.QHBoxLayout()
-        mode_row.setSpacing(6)
         saved = str(slicer.app.userSettings().value("DMRIAgent/WorkMode", "single") or "single")
         self._work_mode = saved if saved in {"single", "multi"} else "single"
-        self.work_mode_buttons = {}
-        for mode, label, description in (
-            ("single", "Single role", "The Main Agent works directly. Recommended for interactive Slicer help."),
-            ("multi", "Multi role", "The same Main Agent may delegate long processing stages to Executors."),
-        ):
-            button = qt.QToolButton(frame)
-            button.setObjectName("WorkModeButton")
-            button.setText(label)
-            button.setCheckable(True)
-            button.setAutoExclusive(True)
-            button.setChecked(mode == self._work_mode)
-            button.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
-            button.setCursor(qt.Qt.PointingHandCursor)
-            button.setToolTip(description + " Switching keeps this chat and applies to your next message.")
-            button.setAccessibleName(label + " work mode")
-            button.connect("clicked(bool)", lambda _checked, selected=mode: self._on_work_mode_selected(selected))
-            self.work_mode_buttons[mode] = button
-            mode_row.addWidget(button, 1)
-        layout.addLayout(mode_row)
         self.auto_approve_box.setToolTip("Automatically approve future operations in this chat.")
-        mode_row.addSpacing(4)
-        mode_row.addWidget(self.auto_approve_box)
+        self.model_controls_layout.addWidget(self.auto_approve_box)
         return frame
 
     def _on_work_mode_selected(self, mode):
-        if self._awaiting_response or self.pending_approval is not None or self._cancel_pending:
-            self.work_mode_buttons[self._work_mode].setChecked(True)
-            return
-        self._work_mode = mode
-        self.work_mode_buttons[mode].setChecked(True)
-        slicer.app.userSettings().setValue("DMRIAgent/WorkMode", mode)
+        busy = self._awaiting_response or self.pending_approval is not None or self._cancel_pending
+        if mode in {"single", "multi"} and not busy:
+            self._work_mode = mode
+            slicer.app.userSettings().setValue("DMRIAgent/WorkMode", mode)
+        combo = getattr(self, "settings_work_mode_combo", None)
+        if combo is not None:
+            blocked = combo.blockSignals(True)
+            combo.setCurrentIndex(combo.findData(self._work_mode))
+            combo.blockSignals(blocked)
 
     def _build_chat_resize_handle(self):
         handle = qt.QFrame()
@@ -514,9 +509,17 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         while parent is not None:
             if isinstance(parent, qt.QScrollArea):
                 viewport = parent.viewport()
-                top = self.chat_card.mapTo(viewport, qt.QPoint(0, 0)).y()
-                available = int(viewport.height) - max(0, top) - int(self.workspace_card.height) - 32
-                self._set_chat_height(min(CHAT_DEFAULT_HEIGHT, available), user=False)
+                wheel_filter = self._chat_wheel_filter
+                if wheel_filter is not None and wheel_filter.fit_viewport != viewport:
+                    if wheel_filter.fit_viewport is not None:
+                        wheel_filter.fit_viewport.removeEventFilter(wheel_filter)
+                    wheel_filter.fit_viewport = viewport
+                    viewport.installEventFilter(wheel_filter)
+                if self.workspace_card.collapsed:
+                    self._files_header_height = int(self.workspace_card.height)
+                top = self.chat_card.mapTo(viewport, qt.QPoint(0, 0)).y() + parent.verticalScrollBar().value
+                available = int(viewport.height) - max(0, top) - getattr(self, "_files_header_height", 28) - 32
+                self._set_chat_height(available, user=False)
                 return
             parent = parent.parentWidget()
 
@@ -883,8 +886,9 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             self._awaiting_response or self.pending_approval is not None
         )
         self.llm_mode_combo.setEnabled(not busy and not self._cancel_pending)
-        for button in getattr(self, "work_mode_buttons", {}).values():
-            button.setEnabled(not busy and not self._cancel_pending)
+        mode_combo = getattr(self, "settings_work_mode_combo", None)
+        if mode_combo is not None:
+            mode_combo.setEnabled(not busy and not self._cancel_pending)
         action = "stop" if busy else "send"
         if getattr(self, "_composer_action", None) != action:
             self._composer_action = action
