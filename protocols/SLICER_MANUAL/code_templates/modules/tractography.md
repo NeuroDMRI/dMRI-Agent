@@ -33,8 +33,8 @@ anatomical sublabels differs from requiring every sublabel as a waypoint. Empty
 exclusions mean no unrequested exclusion. This interface does not implement an
 endpoint-only requirement merely by listing an inclusion label.
 
-Sampling can miss brief ROI crossings. Before claiming complete inclusion,
-follow [selection validation](../topics/selection-validation.md)
+Sampling may miss brief crossings. Record the step; precision checks are optional:
+[selection validation](../topics/selection-validation.md)
 (`code_templates/topics/selection-validation.md`).
 
 For staged selection, verify how the installed implementation represents no

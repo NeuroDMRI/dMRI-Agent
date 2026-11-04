@@ -19,10 +19,9 @@ Seeds determine starting points, masks constrain propagation, and waypoints
 filter trajectories. Pass-through selection is not endpoint selection. Do not
 silently add a bilateral, endpoint, length or tract-name requirement. Streamlines
 are computational estimates, not proof of every biological connection.
-These distinctions also govern readiness/QC: absent endpoint, exclusion or
-density conditions are not defects in a pass-through request. Counts or display
-shape alone cannot establish success or failure; verify the requested relationship
-and which datasets are actually displayed.
+Absent endpoint, exclusion or density conditions are not defects in pass-through
+selection. Verify the requested relationship and displayed datasets; counts or
+appearance alone cannot establish correctness.
 
 Endpoint connections require one endpoint in A and the other in B, in either
 direction. AND pass-through or A-seeding with a B waypoint is insufficient.
@@ -49,8 +48,9 @@ wording.
    the same coverage as whole-brain tracking followed by selection.
 6. Inspect module parameters, prepare/show controls when requested, and run the
    authorized operation with distinct output nodes/files.
-7. Verify retained full streamlines against the requested condition, inspect
-   counts and data arrays, then present the reference, ROI and fibers together.
+7. Check module completion, conditions, counts and intact streamlines/arrays.
+   Present requested layers; add an ROI surface only when requested or needed
+   to resolve an alignment concern.
 
 Do not treat a convenient numerical or geometric mask as an established anatomical
 region. Resolve missing segmentation prerequisites first. An explicitly requested
@@ -69,10 +69,10 @@ or explicit task justifies an override.
 ## Acceptance
 
 Record source/method, region provenance, labels, boolean/endpoint conditions,
-sampling/tolerance, counts, transforms and saved paths. For small ROIs or complete
-inclusion, load [selection validation](selection-validation.md)
-(`code_templates/topics/selection-validation.md`): check missed crossings and
-sampling stability, not only retained fibers. Empty results do not authorize
-changing the ROI.
+sampling/tolerance, counts, transforms and saved paths. Routine visualization
+does not require exhaustive intersection proofs or repeated finer sampling.
+For a specific precision concern, load [selection validation](selection-validation.md)
+(`code_templates/topics/selection-validation.md`). Empty results do not authorize
+changing the ROI. Save and finish once the requested result is verified.
 
 Apply this plan to any region; atlas labels are not universal.

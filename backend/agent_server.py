@@ -643,7 +643,21 @@ class AgentServer:
             threading.Thread(target=watch_hang, daemon=True).start()
 
         with _llm_stream_hard_timeout() as reset_timeout:
-            request_history = apply_prompt_cache_markers(self.history)
+            request_history = self.history
+            remaining_turns = MAX_TURNS - turn + 1
+            if getattr(self, "work_mode", "multi") == "single" and self._turn_mode == "execute" and remaining_turns <= 20:
+                reminder = (
+                    f"Runtime notice: this interaction has {remaining_turns} model turns remaining, including this one. "
+                    "Prioritize the user's required outputs and their essential verification. "
+                    "Stop optional cosmetic refinements and repeated checks of already verified results. "
+                    "Once requirements are met, save requested outputs and provide the final response. "
+                    "Reserve a turn for that response; when only one turn remains, summarize verified progress "
+                    "and any unfinished work without calling tools. Do not relax scientific requirements, "
+                    "change methods, or claim unverified work succeeded to fit this budget."
+                )
+                request_history = [*self.history, HumanMessage(content=reminder)]
+                self._log_event("turn_budget_reminder", {"remaining_turns": remaining_turns})
+            request_history = apply_prompt_cache_markers(request_history)
             if self._tool_lock_for_turn:
                 question_spec = self.tool_specs.get("request_user_input")
                 llm_client = self.llm.bind_tools([question_spec.tool]) if self._questions_after_stage and question_spec else self.llm

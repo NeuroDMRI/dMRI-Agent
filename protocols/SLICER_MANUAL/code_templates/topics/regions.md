@@ -26,10 +26,10 @@ in another Protocol's deployment example is not evidence about this scene.
    resample a copy with nearest-neighbor interpolation and verify the relation.
 5. Check nonempty voxels, type, bounds and overlap with the intended source.
 
-For an unchanged direct extraction, compare the result against the actual source
-labels in a common physical space. Erosion, dilation, smoothing, thresholding
-or sparse seeding changes the ROI and needs a task-specific reason. Do not
-silently alter a region to get a larger, faster or more attractive tractogram.
+For segment-to-labelmap conversion, load [ROI export](region-export.md)
+(`code_templates/topics/region-export.md`): reference-grid export already handles
+relative transforms. Compare against the source in physical space. Erosion,
+dilation, smoothing or sparse seeding changes the ROI and requires justification.
 
 A markups ROI box describes a geometric volume. It is not automatically an
 anatomical segmentation or an equivalent substitute for an irregular labelmask.

@@ -1,7 +1,22 @@
 # Validate streamline selection
 
-Read this after resolving the requested inclusion/exclusion relationship and
-physical alignment. It applies to any region, not a named anatomical bundle.
+Use this reference for selection QA or a specific accuracy concern, after
+resolving the inclusion/exclusion relationship and physical alignment. It applies
+to any region, not a named anatomical bundle.
+
+## Routine checks
+
+Confirm the intended source, ROI, transforms, labels and boolean/endpoint
+condition; check module completion and inspect the output count. Verify intact
+source streamlines and associated arrays, leaving original fibers and ROI
+unchanged. An empty or implausible result warrants investigation, not silently
+changing the region or relationship.
+
+For routine visualization, use the installed selector's sampling method and
+record its actual step. A request for whole fibers means preserving complete
+streamlines rather than clipping them; it does not itself require an exact
+intersection proof. Do not automatically rerun at finer steps or audit every
+excluded fiber. Once the requested result is verified, present, save and finish.
 
 ## Sampling accuracy
 
@@ -10,20 +25,19 @@ compute exact segment/voxel intersections. A trajectory can briefly cross a
 voxel corner between samples. Smaller steps reduce misses but no universal step
 guarantees every intersection. Never enlarge the ROI to conceal this limitation.
 
-For a small/thin ROI or an explicit all-crossings request, compare successively
-finer selection steps on the same immutable source. A starting step at most
-one twentieth of the smallest ROI voxel spacing is a practical check, not a
-guarantee. Halve it and compare retained source streamline identities or full
-point-sequence hashes, not counts alone. Keep the whole streamline and its
-arrays; reversed point order may represent the same trajectory. Stop after a
-bounded number of refinements if the retained set does not stabilize, reporting
-the remaining uncertainty and cost rather than silently accepting an early set.
-This refines selection accuracy, not the tracking algorithm or anatomical ROI.
-Independent evidence takes precedence over a stable sampled set. If a known
-crossing is missing, refine within the task's resource budget or report the task
-as incomplete; do not describe the selection as complete.
+Minor boundary differences from sampling do not by themselves fail a visualization
+task. Describe the result as selection at the recorded sampling step, without
+claiming mathematically exact inclusion.
 
-## Independent evidence
+## Optional precision checks
+
+Use these when the user requires exhaustive inclusion or an observed discrepancy
+could affect the intended analysis. If the required precision or added cost is
+unclear, ask before escalating. Agree a bounded comparison of finer sampling
+steps or use a verified intersection checker; compare source streamline identities
+as well as counts. Do not chase convergence indefinitely. Stable sampled sets
+are evidence of stability, not proof of exact inclusion or anatomical validity.
+If the requested precision remains unresolved, report that limitation.
 
 Verify both that retained fibers satisfy the requested relationship and that
 excluded fibers do not contain missed crossings when completeness matters.
@@ -35,13 +49,9 @@ plus/minus 0.5. A filled index range therefore spans `min_index - 0.5` through
 physical edge, changes the region. Map streamline coordinates into this grid.
 Do not substitute an arbitrary ROI's bounding box for its mask; that is valid
 only for a verified filled rectangular region. Endpoint-only sampling does not
-test pass-through. Sampling convergence is evidence of stability, not proof of
-exact inclusion or anatomical validity; state the distinction if no independent
-checker is available.
+test pass-through.
 
-Verify the output contains intact source streamlines, preserves associated
-arrays, and leaves the original bundle and ROI unchanged. After a correction,
-refresh the displayed bundle, saved scene and screenshot together. Report the
-actual selection step and any unresolved approximation.
+After a correction, refresh the displayed bundle, saved scene and screenshot
+together. Report the actual selection step and any unresolved approximation.
 
 Source: [SlicerDMRI selection implementation](https://github.com/SlicerDMRI/SlicerDMRI/blob/master/Modules/CLI/FiberBundleLabelSelect/FiberBundleLabelSelect.cxx).

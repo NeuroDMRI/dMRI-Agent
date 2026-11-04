@@ -73,14 +73,15 @@ Do not call an unknown method merely because its name sounds plausible.
 
 ## Evidence and limits
 
-After a display operation read back the active node/layers, changed values and
-view state. Use `mcp_slicer_capture_screenshot` only when an image is relevant.
-Its application capture can include module controls; slice/3D captures focus on
-the display. Some screenshot options change slice position or camera: record
-that effect. Wait for rendering to settle and avoid unnecessary view changes.
+Read back active layers, changed values and view state. Capture after rendering
+settles: application captures include controls; slice/3D captures focus on the
+display. Some capture options change the camera or slice position; record this.
 
-A saved screenshot path is not model image input. Use `view_image` to attach
-pixels to a supported model; follow [visual checks](vision.md) (`code_templates/topics/vision.md`)
-when appearance matters. An old image describes its captured state, not the
-current view after later edits. A missing or unsupported image is not a successful
-visual inspection.
+Use `view_image` for actual pixels, not just a saved path; see
+[visual checks](vision.md) (`code_templates/topics/vision.md`). Missing, unsupported
+or stale images cannot verify the current display.
+
+Once requested content is visible and state checks pass, save requested outputs
+and finish. Repeat a visual check only to resolve a concrete defect in the
+requested result. Do not keep tuning camera angles, colors, line widths or
+unrequested ROI surfaces. Cosmetic preferences are not failed acceptance checks.

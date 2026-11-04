@@ -7,9 +7,10 @@ the segmentation node, exact segment IDs, source representation and reference
 geometry. A binary labelmap and a closed surface are representations of segments;
 their presence does not make a new anatomical classification.
 
-When exporting selected segments to a labelmap, specify the reference image and
-inspect the resulting label-to-segment correspondence. Do not assume exported
-integer labels equal source model IDs or the GUI segment order. Keep originals.
+For selected segment export use [ROI export](../topics/region-export.md)
+(`code_templates/topics/region-export.md`). Reference-grid export already handles
+relative transforms; do not apply them twice. Inspect label-to-segment
+correspondence rather than assuming source model IDs or GUI order. Keep originals.
 
 ## SegmentEditor
 
