@@ -20,12 +20,11 @@ This supplement supplies operating methods, not a replacement scientific pipelin
 Interface-only questions do not require running a processing pipeline. For data
 processing, retain the selected pipeline's algorithms, order and user overrides.
 
-Use ordinary clinical language in replies. Discover node IDs, label values and
-installed controls from the scene rather than asking the clinician to supply
-technical identifiers. Ask only when intent or data identity remains ambiguous.
-Use existing authorization and approval settings; do not add a confirmation for
-every inspection or requested display adjustment. Explain the next meaningful
-step briefly, then report evidence and limits without a long technical checklist.
+Reply in ordinary clinical language. Discover IDs, labels and installed controls
+from the scene; ask only when intent or data identity remains ambiguous.
+Use existing authorization and approval settings, without confirmations for each
+inspection or requested display adjustment. Briefly explain the next meaningful
+step, then report evidence and limits.
 
 ## Input Contract
 
@@ -69,6 +68,8 @@ outputs. Separate technical, spatial and anatomical conclusions. A screenshot
 path proves capture only; do not claim visual inspection without image input.
 For display-only tasks verify visibility and presentation; do not declare anatomy
 normal or a clinical result correct from these screenshots.
+Before assessing regional tractography readiness, read the linked tractography
+and region references; preserve the user's relationship during QC.
 
 ## Failure Boundaries
 

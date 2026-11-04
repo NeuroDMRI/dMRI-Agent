@@ -25,6 +25,33 @@ offsets are physical coordinates, not array indices. The Red/Yellow/Green names
 do not establish anatomical orientation after reformatting: inspect the current
 orientation. Use known RAS positions or the ROI's physical center to navigate.
 
+### Slice planes inside a 3D view
+
+`sliceNode.SetSliceVisible(True)` shows that slice plane in 3D;
+`GetSliceVisible()` reads it back. This is distinct from slice intersection lines
+or a model's 2D visibility. Do not search intersection APIs for this operation.
+Resolve the requested orientation from `GetOrientationString()`, not view color.
+For "only this plane", hide the other slice planes with `SetSliceVisible(False)`.
+Use `JumpSliceByCentering(r, a, s)` with a verified world-space target to position
+the plane; use `sliceLogic.SetSliceOffset(distance)` for an offset along its normal.
+Preserve unrelated slice positions unless the user requests coordinated movement.
+
+### 3D background and layout changes
+
+Resolve the target 3D widget and its view node. Set **both** background colors
+for a solid background; changing only one leaves a gradient:
+
+```python
+view_node = manager.threeDWidget(0).mrmlViewNode()
+view_node.SetBackgroundColor(1.0, 1.0, 1.0)
+view_node.SetBackgroundColor2(1.0, 1.0, 1.0)
+```
+
+Use two requested colors for a gradient. Read both values back and inspect a 3D
+capture. After switching layouts, re-resolve widgets; do not reuse a deleted
+widget or assume a named view is currently present. Layout, background, slice
+plane visibility and camera changes should preserve volume and streamline data.
+
 ## Volumes, surfaces, segments and fibers
 
 - For grayscale maps inspect actual finite values and chosen window/level.

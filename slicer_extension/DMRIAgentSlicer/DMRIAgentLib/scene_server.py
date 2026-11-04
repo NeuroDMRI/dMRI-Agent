@@ -6,7 +6,7 @@ import socket
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import parse_qs, urlparse, urlunparse
 
 
 _READ_ONLY_SCENE_PATHS = frozenset(
@@ -19,6 +19,49 @@ _READ_ONLY_SCENE_PATHS = frozenset(
         b"/threeD",
     }
 )
+
+
+def capture_rendered_slice(request: bytes) -> tuple[bytes, bytes]:
+    """Capture the actual slice view, including segmentation and model actors."""
+    import qt
+    import slicer
+
+    query = parse_qs(urlparse(request.decode("utf-8")).query)
+    manager = slicer.app.layoutManager()
+    requested = query.get("view", ["red"])[0].strip().lower()
+    name = next((name for name in manager.sliceViewNames() if name.lower() == requested), None)
+    widget = manager.sliceWidget(name) if name else None
+    if widget is None:
+        raise ValueError("Requested slice view is not available in the current layout")
+    logic = widget.sliceLogic()
+    node = widget.mrmlSliceNode()
+    orientation = query.get("orientation", [""])[0].strip().lower()
+    if orientation:
+        setters = {"axial": node.SetOrientationToAxial, "sagittal": node.SetOrientationToSagittal,
+                   "coronal": node.SetOrientationToCoronal}
+        if orientation not in setters:
+            raise ValueError("Unsupported slice orientation")
+        if node.GetOrientationString().lower() != orientation:
+            setters[orientation]()
+            logic.FitSliceToBackground()
+    if "offset" in query:
+        # Zero is a valid physical position, not an omitted option.
+        logic.SetSliceOffset(float(query["offset"][0]))
+    view = widget.sliceView()
+    view.forceRender()
+    pixmap = view.grab()
+    if "size" in query:
+        size = int(query["size"][0])
+        if size <= 0:
+            raise ValueError("Screenshot size must be positive")
+        if max(pixmap.width(), pixmap.height()) > size:
+            pixmap = pixmap.scaled(size, size, qt.Qt.KeepAspectRatio, qt.Qt.SmoothTransformation)
+    encoded = qt.QByteArray()
+    buffer = qt.QBuffer(encoded)
+    buffer.open(qt.QIODevice.WriteOnly)
+    if not pixmap.save(buffer, "PNG"):
+        raise RuntimeError("Unable to encode slice screenshot")
+    return encoded.data(), b"image/png"
 
 
 class RevocableSceneAuthorization:
@@ -249,7 +292,11 @@ class SceneServerController:
         parameters = inspect.signature(SlicerRequestHandler).parameters
         if "logMessage" in parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
             options["logMessage"] = lambda *_args: None
-        delegate = SlicerRequestHandler(**options)
+        class RenderedSliceRequestHandler(SlicerRequestHandler):
+            def slice(self, request):
+                return capture_rendered_slice(request)
+
+        delegate = RenderedSliceRequestHandler(**options)
         # Older Slicer versions expose logging as a method instead of accepting
         # the constructor argument. Keep scene credentials out of those logs.
         delegate.logMessage = lambda *_args: None

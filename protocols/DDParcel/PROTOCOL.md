@@ -83,6 +83,15 @@ environment before a fresh run; host GPU availability alone is insufficient.
 If CPU is used, report that choice and its runtime implications. Keep a live log
 path available during long commands rather than piping all progress through tail.
 
+Check memory against the installed inference implementation before launching it.
+The official v1.2 `DDSurfer_Pred.py` allocates a float32 probability array of
+`(modalities + 2, 256, 256, 256, 82)`: with four input maps this alone needs
+30.75 GiB, before model and working arrays. Reducing slice batch size does not
+remove this allocation. On a smaller host, report the resource prerequisite or
+use an already configured suitable runtime; do not silently alter the model or
+replace its anatomical output with a threshold mask.
+Source: [DDParcel v1.2 inference](https://github.com/zhangfanmark/DDParcel/blob/0ea8cf19ba9ba777ff9cdb7b100d014a2f5ac29e/DDSurfer_Pred.py).
+
 For a task using existing segmentation, inspect the relevant derivative and its
 space before deciding to rerun DDParcel. A request to regenerate the segmentation
 takes precedence over reuse.

@@ -36,6 +36,16 @@ anatomical segmentation or an equivalent substitute for an irregular labelmask.
 If the requested region is absent, explain the evidence and choose only a method
 supported by the task; another nonempty label is not an interchangeable fallback.
 
+For a missing anatomical ROI, first check the established segmentation method,
+weights and runtime. A threshold/direction heuristic or geometric midline slab is
+only a candidate unless its anatomical extent has been independently reviewed
+for this subject. A screenshot can help review an overlay; the model's visual
+impression alone does not supply that validation. Keep unverified candidates
+explicitly named as such, and do not feed them into an anatomical result as though
+they were a validated parcellation. If manual delineation is the appropriate
+route, prepare the reference and editor and explain the review needed in ordinary
+clinical language; do not ask the user to supply voxel indices or label IDs.
+
 ## Plan by the requested effect
 
 - Display existing segmentation: resolve IDs, show an appropriate reference and
@@ -52,3 +62,5 @@ Read [segmentation modules](../modules/segmentation.md) (`code_templates/modules
 [region-related tractography](tractography.md) (`code_templates/topics/tractography.md`) for downstream fiber selection.
 For DDParcel-specific mappings load DDParcel section 1.4; do not promote one
 deployment's label number into a universal Slicer rule.
+Follow the chosen method's input contract rather than universally requiring T1:
+DDParcel uses DWI-derived maps, while other methods may require structural imaging.

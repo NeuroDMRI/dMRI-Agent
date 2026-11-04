@@ -204,7 +204,13 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._chat_fit_timer.setInterval(0)
         self._chat_fit_timer.connect("timeout()", self._fit_initial_chat_height)
         self._transcript_scroll_pending = False
+        self._transcript_follow_tail = True
         self._transcript_render_revision = 0
+        self._transcript_paint_pending = False
+        self._transcript_scroll_target = None
+        self._transcript_layout_size = None
+        self._transcript_updates_enabled = True
+        self._last_transcript_html = None
         self.current_stream_index: Optional[int] = None
         self._last_event_at: float = 0.0
         self._last_event_kind = "No events yet"
@@ -285,6 +291,9 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
 
     def cleanup(self):
         self._remove_chat_event_filters()
+        if hasattr(self, "_transcript_render_revision"):
+            self._transcript_render_revision += 1
+            self._finish_transcript_paint()
         if hasattr(self, "_transcript_render_timer"):
             self._transcript_render_timer.stop()
         if hasattr(self, "_chat_fit_timer"):
@@ -703,11 +712,17 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.transcript = qt.QTextBrowser()
         self.transcript.setObjectName("ChatTranscriptView")
+        # Reserve the thin scrollbar so replacing HTML cannot change the text
+        # width twice while Qt hides and restores an automatic scrollbar.
+        self.transcript.setVerticalScrollBarPolicy(qt.Qt.ScrollBarAlwaysOn)
         # Keep file paths and code inside the viewport during streamed reflow.
         # QTextBrowser renders Qt rich text; browser-only table CSS is insufficient.
         self.transcript.setLineWrapMode(qt.QTextEdit.WidgetWidth)
         self.transcript.setWordWrapMode(qt.QTextOption.WrapAtWordBoundaryOrAnywhere)
         self.transcript.setHorizontalScrollBarPolicy(qt.Qt.ScrollBarAlwaysOff)
+        scroll_bar = self.transcript.verticalScrollBar()
+        scroll_bar.connect("rangeChanged(int,int)", self._on_transcript_scroll_range_changed)
+        scroll_bar.connect("valueChanged(int)", self._on_transcript_scroll_value_changed)
         transcript_font = qt.QFont()
         transcript_font.setFamily(UI_FONT_FAMILY)
         transcript_font.setPointSize(10)
@@ -2048,24 +2063,42 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         if callable(old_maximum):
             old_maximum = old_maximum()
         was_at_bottom = self._transcript_scroll_pending or old_maximum - old_value <= 32
+        if self._transcript_paint_pending and self._transcript_scroll_target is not None:
+            was_at_bottom, old_value = self._transcript_scroll_target
         body = render_conversation(
             self.transcript_entries, self._expanded_entries, self._markdown_to_html_fragment,
             working=bool(self._awaiting_response or self.pending_approval),
             image_width=max(80, int(self.transcript.viewport().width) - 16),
         )
-        self.transcript.setHtml(
+        rendered_html = (
             f"<div lang='zh-CN' style=\"font-family:{UI_FONT_STACK};font-weight:400;background:#111827;\">"
             + body + "</div>"
         )
+        if rendered_html == self._last_transcript_html:
+            return
+        # setHtml resets the viewport to the start of the conversation. Keep
+        # that intermediate document hidden until layout and scrolling settle.
+        if not self._transcript_paint_pending:
+            self._transcript_updates_enabled = self.transcript.viewport().updatesEnabled
+            self._transcript_paint_pending = True
+            self.transcript.viewport().setUpdatesEnabled(False)
+        self._transcript_scroll_target = (was_at_bottom, old_value)
+        self._transcript_follow_tail = was_at_bottom
+        self._transcript_layout_size = None
+        try:
+            self.transcript.setHtml(rendered_html)
+        except Exception:
+            self._finish_transcript_paint()
+            raise
+        self._last_transcript_html = rendered_html
         self._transcript_render_revision += 1
         revision = self._transcript_render_revision
         if was_at_bottom:
             self._transcript_scroll_pending = True
-        else:
-            maximum = scroll_bar.maximum
-            if callable(maximum):
-                maximum = maximum()
-            scroll_bar.setValue(min(old_value, maximum))
+        maximum = scroll_bar.maximum
+        if callable(maximum):
+            maximum = maximum()
+        scroll_bar.setValue(maximum if was_at_bottom else min(old_value, maximum))
         # QTextBrowser updates its scroll range after setHtml returns. Scroll on
         # the next UI event so streamed content stays visible above the activity bar.
         qt.QTimer.singleShot(0, lambda: self._settle_transcript_scroll(revision, was_at_bottom, old_value))
@@ -2073,12 +2106,44 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
     def _settle_transcript_scroll(self, revision: int, follow_tail: bool, old_value: int):
         if revision != self._transcript_render_revision:
             return
+        viewport = self.transcript.viewport()
+        size = (int(viewport.width), int(viewport.height))
+        if size != self._transcript_layout_size:
+            self._transcript_layout_size = size
+            # Parent layouts can resize the viewport after the first callback.
+            # Reveal only once its geometry survives a complete UI event turn.
+            qt.QTimer.singleShot(0, lambda: self._settle_transcript_scroll(revision, follow_tail, old_value))
+            return
+        try:
+            document = self.transcript.document
+            document.documentLayout().blockBoundingRect(document.lastBlock())
+            scroll_bar = self.transcript.verticalScrollBar()
+            maximum = scroll_bar.maximum
+            if callable(maximum):
+                maximum = maximum()
+            scroll_bar.setValue(maximum if follow_tail else min(old_value, maximum))
+            self._transcript_scroll_pending = False
+        finally:
+            self._finish_transcript_paint()
+
+    def _on_transcript_scroll_range_changed(self, minimum: int, maximum: int):
         scroll_bar = self.transcript.verticalScrollBar()
-        maximum = scroll_bar.maximum
-        if callable(maximum):
-            maximum = maximum()
-        scroll_bar.setValue(maximum if follow_tail else min(old_value, maximum))
-        self._transcript_scroll_pending = False
+        if self._transcript_paint_pending and self._transcript_scroll_target is not None:
+            follow_tail, old_value = self._transcript_scroll_target
+            scroll_bar.setValue(maximum if follow_tail else min(old_value, maximum))
+        elif self._transcript_follow_tail:
+            scroll_bar.setValue(maximum)
+
+    def _on_transcript_scroll_value_changed(self, value: int):
+        if not self._transcript_paint_pending:
+            self._transcript_follow_tail = self.transcript.verticalScrollBar().maximum - value <= 32
+
+    def _finish_transcript_paint(self):
+        if self._transcript_paint_pending:
+            self._transcript_paint_pending = False
+            self._transcript_scroll_target = None
+            self._transcript_layout_size = None
+            self.transcript.viewport().setUpdatesEnabled(self._transcript_updates_enabled)
 
     def _compact_json(self, value: Any) -> str:
         if value in (None, "", {}, []):
