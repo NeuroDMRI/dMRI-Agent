@@ -162,7 +162,7 @@ def _collect_recent_user_messages(
     for msg in reversed(history):
         if not isinstance(msg, HumanMessage):
             continue
-        if msg.additional_kwargs.get("dmri_observation"):
+        if msg.additional_kwargs.get("dmri_observation") or msg.additional_kwargs.get("dmri_user_decision"):
             continue
         text = str(getattr(msg, "content", "") or "").strip()
         if not text:
@@ -458,6 +458,10 @@ def compress_history(
         )
     )
     new_history.extend(image_memory(history))
+    # Keep the most recent explicit decisions verbatim, once each. Older ones
+    # remain in the continuity testament; no screenshots or tool payloads here.
+    decisions = [message for message in history if message.additional_kwargs.get("dmri_user_decision")]
+    new_history.extend(decisions[-12:])
     new_tokens = estimate_tokens(new_history, llm)
     if new_tokens > original_tokens:
         return CompressionResult(

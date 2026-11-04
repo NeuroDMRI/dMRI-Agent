@@ -24,6 +24,8 @@ import sys
 import threading
 import time
 import traceback
+import uuid
+from collections import deque
 from pathlib import Path
 from queue import Queue
 from typing import Any, Dict, List
@@ -92,10 +94,12 @@ from backend.tools import ToolSpec, build_tools
 from backend.tool_call_merge import merge_tool_calls
 from backend.tool_call_recovery import resolve_calls_with_recovery
 from backend.tool_runner import handle_tool_calls
+from backend.user_input import QuestionRequest, decision_text, user_input_handler, validate_response
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 MAX_TURNS = 100
 PLAN_TOOL_NAMES = {
+    "request_user_input",
     "list_protocols",
     "load_protocol",
     "load_protocol_resource",
@@ -125,10 +129,13 @@ AUTO_CONTINUE_AFTER_STAGE_PROMPT = (
 )
 
 SINGLE_STAGE_FINAL_PROMPT = (
-    "Exactly one executor stage is allowed per user turn. The requested stage has finished. "
-    "Tool access is now disabled for the rest of this turn. Summarize only the returned status, "
+    "Exactly one executor stage is allowed per interaction segment. The requested stage has finished. "
+    "Execution tools are now disabled. Summarize only the returned status, "
     "verified evidence paths, and any warnings. Do not start or propose another stage as if it "
-    "were already authorized; a new explicit user message is required for the next stage."
+    "were already authorized; a new explicit user message is required for the next stage. "
+    "Only request_user_input remains available if a material unresolved choice blocks the user's "
+    "original goal. Do not ask routine permission to continue. An explicitly submitted answer starts "
+    "a new interaction segment; do not treat a recommendation as an answer."
 )
 
 GROUNDING_RETRY_PROMPT = (
@@ -285,6 +292,7 @@ class InputReader:
                 request_cancel()
                 payload["_cancel_signalled"] = True
             self.queue.put(payload)
+        self.queue.put({"type": "shutdown"})
 
     def get(self) -> Dict[str, Any]:
         return self.queue.get()
@@ -324,6 +332,12 @@ class AgentServer:
         self._event_counter = 0
         self._plan_counter = 0
         self._pending_plan: Dict[str, Any] | None = None
+        self._pending_user_input: Dict[str, Any] | None = None
+        self._deferred_inputs: deque = deque()
+        self._decision_records: list[str] = []
+        self._deferred_compression = False
+        self._input_unavailable = False
+        self._questions_after_stage = False
         self._auto_approve_tools = _get_env("AUTO_APPROVE_TOOLS").strip().lower() in {
             "1",
             "true",
@@ -373,7 +387,7 @@ class AgentServer:
 
     def run(self) -> None:
         while True:
-            msg = self.input_reader.get()
+            msg = self._deferred_inputs.popleft() if self._deferred_inputs else self.input_reader.get()
             msg_type = msg.get("type")
             if msg_type == "user_input":
                 if self._pending_plan is not None:
@@ -423,6 +437,8 @@ class AgentServer:
                 self._handle_plan_response(msg)
             elif msg_type == "restore_history":
                 self._restore_history(msg)
+            elif msg_type == "client_capabilities":
+                os.environ["DMRI_USER_INPUT_ENABLED"] = "1" if msg.get("supports_user_input") is True else "0"
             elif msg_type == "shutdown":
                 self._log_event("shutdown", {})
                 self.emit(shutdown_complete_event().to_dict())
@@ -441,6 +457,7 @@ class AgentServer:
                     if call["id"] not in completed:
                         self.history.append(ToolMessage(tool_call_id=call["id"], content="[cancelled] user stopped this task"))
                         completed.add(call["id"])
+            self._flush_decisions()
             self._pending_plan = None
             self._log_event("turn_cancelled", {})
             self.emit(finished_event("cancelled").to_dict())
@@ -452,6 +469,8 @@ class AgentServer:
     def _run_agent_turn_unchecked(self) -> None:
         self._tool_lock_for_turn = False
         self._tool_lock_prompt = ""
+        self._questions_after_stage = False
+        self._input_unavailable = False
         self._mutating_tool_evidence_for_turn = False
         empty_turns = 0
         grounding_retries = 0
@@ -528,6 +547,9 @@ class AgentServer:
                     {"content": safe_text, "tool_calls": resolved_calls},
                 )
                 self._handle_tool_calls(resolved_calls)
+                if self._input_unavailable:
+                    self.emit(finished_event("needs_input").to_dict())
+                    return
                 self._check_cancelled()
                 continue
             if full_text:
@@ -623,7 +645,8 @@ class AgentServer:
         with _llm_stream_hard_timeout() as reset_timeout:
             request_history = apply_prompt_cache_markers(self.history)
             if self._tool_lock_for_turn:
-                llm_client = self.llm
+                question_spec = self.tool_specs.get("request_user_input")
+                llm_client = self.llm.bind_tools([question_spec.tool]) if self._questions_after_stage and question_spec else self.llm
             elif self._turn_mode == "plan":
                 llm_client = self.llm_with_plan_tools
             else:
@@ -944,6 +967,8 @@ class AgentServer:
             elapsed: float | None,
         ) -> None:
             nonlocal stage_finished, terminal_stage_failure, rejected_tool_name
+            if output.startswith("[deferred]"):
+                return
             payload = {
                 "callId": call_id,
                 "name": name,
@@ -968,8 +993,10 @@ class AgentServer:
             if name in {"execute_stage", "execute_slicer_stage"}:
                 stage_finished = True
                 stage = stage_by_call.get(call_id) or name
-                terminal_stage_failure = stage_result_is_terminal_failure(output)
-                stage_status = "failed" if terminal_stage_failure else "done"
+                stage_payload = self._try_parse_json(output)
+                needs_input = isinstance(stage_payload, dict) and stage_payload.get("status") == "needs_input"
+                terminal_stage_failure = stage_result_is_terminal_failure(output) or needs_input
+                stage_status = "needs_input" if needs_input else "failed" if terminal_stage_failure else "done"
                 self._log_event(
                     "stage_done",
                     {
@@ -1011,6 +1038,9 @@ class AgentServer:
             return self._wait_for_tool_approval(call_id)
 
         active_tool_specs = self.plan_tool_specs if self._turn_mode == "plan" else self.tool_specs
+        if self._tool_lock_for_turn:
+            active_tool_specs = {name: spec for name, spec in active_tool_specs.items()
+                                 if name == "request_user_input" and self._questions_after_stage}
         handle_tool_calls(
             tool_calls,
             active_tool_specs,
@@ -1023,9 +1053,12 @@ class AgentServer:
             approve=approve,
             should_stop=lambda: stage_finished or bool(rejected_tool_name),
             sanitize_output=_redact_public_text,
+            exclusive_tool_names=frozenset({"request_user_input"}),
         )
+        self._flush_decisions()
         if stage_finished or rejected_tool_name:
             self._tool_lock_for_turn = True
+            self._questions_after_stage = stage_finished and not terminal_stage_failure and not rejected_tool_name
             final_prompt = (
                 FAILED_STAGE_FINAL_PROMPT
                 if terminal_stage_failure
@@ -1054,11 +1087,16 @@ class AgentServer:
                 if getattr(self, "work_mode", "multi") == "single":
                     return "[error] Single-role mode disables Executor delegation. Use direct tools.", 0.0
                 os.environ["LOG_PATH"] = str(self.log_path)
-                with executor_approval_handler(self._approve_executor_tool):
+                with executor_approval_handler(self._approve_executor_tool), user_input_handler(
+                    lambda request: self._request_user_input(request, source="executor")
+                ):
                     result = str(spec.tool.invoke(args))
             else:
-                result = spec.tool.invoke(args)
+                with user_input_handler(self._request_user_input):
+                    result = spec.tool.invoke(args)
             return result, time.time() - start
+        except AgentTurnCancelled:
+            raise
         except Exception as exc:  # noqa: BLE001
             self._log_event("error_traceback", {"where": "tool_execution", "tool": spec.tool.name,
                                                 "traceback": traceback.format_exc()})
@@ -1187,6 +1225,73 @@ class AgentServer:
 
         sys.excepthook = _sys_excepthook
 
+    def _flush_decisions(self) -> None:
+        for text in getattr(self, "_decision_records", []):
+            self.history.append(HumanMessage(content=text, additional_kwargs={"dmri_user_decision": True}))
+        self._decision_records = []
+
+    def _request_user_input(self, request: dict, source: str = "main") -> str:
+        request = QuestionRequest.model_validate(request).model_dump()
+        request.update(request_id=uuid.uuid4().hex, turn_id=self._turn_id or uuid.uuid4().hex, source=source)
+        if os.environ.get("DMRI_USER_INPUT_ENABLED", "").lower() not in {"1", "true", "yes"}:
+            self._input_unavailable = True
+            self._log_event("user_input_requested", request)
+            self.emit(content_event(
+                "This client cannot display interactive questions. No choice was made. Reply in a new message:\n"
+                + "\n".join(question["question"] + "\n" + "\n".join(
+                    f"- {option['label']}: {option['description']}" for option in question["options"]
+                ) for question in request["questions"])
+            ).to_dict())
+            self._decision_records.append(decision_text(request, None))
+            return json.dumps({"status": "needs_input", "request": request}, ensure_ascii=False)
+        self._pending_user_input = request
+        self._log_event("user_input_requested", request)
+        self.emit({"type": "user_input_requested", "value": request})
+        response = None
+        try:
+            while True:
+                self._check_cancelled()
+                msg = self.input_reader.get()
+                self._check_cancelled()
+                kind = msg.get("type")
+                if kind == "user_input_response":
+                    try:
+                        response = validate_response(request, {key: value for key, value in msg.items() if key != "type"})
+                    except ValueError as exc:
+                        self.emit({"type": "user_input_invalid", "value": {
+                            "request_id": request["request_id"], "message": str(exc),
+                        }})
+                        continue
+                    if response["cancelled"]:
+                        raise AgentTurnCancelled()
+                    break
+                if kind == "shutdown" or (kind == "command" and msg.get("name") == "clear"):
+                    self._deferred_inputs.append(msg)
+                    raise AgentTurnCancelled()
+                if kind == "command":
+                    self._handle_command(str(msg.get("name") or ""), bool(msg.get("_cancel_signalled")))
+                    self._check_cancelled()
+                else:
+                    # Preserve input for the outer loop; never mistake it for
+                    # an answer or consume another request's approval.
+                    self._deferred_inputs.append(msg)
+        except AgentTurnCancelled:
+            response = {"request_id": request["request_id"], "turn_id": request["turn_id"],
+                        "answers": [], "cancelled": True}
+            raise
+        finally:
+            self._pending_user_input = None
+            record = {"request": request, "response": response}
+            self._decision_records.append(decision_text(request, response))
+            self._log_event("user_input_resolved", record)
+            self.emit({"type": "user_input_resolved", "value": record})
+        # A real answer is a new interaction checkpoint, not tool approval.
+        if source == "main":
+            self._tool_lock_for_turn = False
+            self._questions_after_stage = False
+            self._tool_lock_prompt = ""
+        return json.dumps({"status": "answered", "request": request, "response": response}, ensure_ascii=False)
+
     def _wait_for_tool_approval(self, call_id: str) -> bool:
         while True:
             msg = self.input_reader.get()
@@ -1234,6 +1339,11 @@ class AgentServer:
             self.emit(info_event("Auto-approve tools disabled.").to_dict())
 
     def _maybe_compress(self, force: bool) -> bool:
+        if getattr(self, "_pending_user_input", None) is not None:
+            self._deferred_compression = self._deferred_compression or force
+            return False
+        force = force or getattr(self, "_deferred_compression", False)
+        self._deferred_compression = False
         from backend.image_observations import offload_history_images
         offloaded = offload_history_images(self.history)
         if offloaded:
@@ -1609,6 +1719,8 @@ class AgentServer:
             return {"type": "meta", "event": "llm_usage", "role": role, **payload}
         if kind in {"plan_ready", "plan_cleared"}:
             return {"type": "meta", "event": kind, "role": role, **payload}
+        if kind in {"user_input_requested", "user_input_resolved"}:
+            return {"type": "user_decision", "event": kind, "role": role, **payload}
         if kind == "tool_call_start":
             return {
                 "type": "tool_call",
@@ -1664,6 +1776,8 @@ class AgentServer:
                 continue
             if role in {"user", "human"}:
                 restored.append(HumanMessage(content=content, additional_kwargs={"dmri_user_turn": True}))
+            elif role == "user_decision":
+                restored.append(HumanMessage(content=content, additional_kwargs={"dmri_user_decision": True}))
             elif role == "tool_image" and isinstance(entry.get("image"), dict):
                 restored.append(HumanMessage(content=content, additional_kwargs={ARTIFACT_KEY: [entry["image"]], "dmri_observation": True, ARCHIVED_KEY: True}))
             elif role in {"assistant", "ai"}:

@@ -47,6 +47,7 @@ class ServiceSlicerLogic:
             profile_id=kwargs.get("profile_id") or llm_mode or None,
             auto_approve_tools=bool(kwargs.get("auto_approve_tools", False)),
             work_mode=kwargs.get("work_mode", "single"),
+            supports_user_input=True,
         )
         try:
             self.scene_server = SceneServerController(
@@ -91,6 +92,10 @@ class ServiceSlicerLogic:
         self._require_session()
         method = self.client.approve_plan if pending["type"] == "plan" else self.client.approve_tool
         return method(self.session.session_id, pending["id"], approved)
+
+    def respond_to_user_input(self, response):
+        self._require_session()
+        return self.client.respond_to_user_input(self.session.session_id, response)
 
     def shutdown(self):
         if self.client is not None and self.session is not None:

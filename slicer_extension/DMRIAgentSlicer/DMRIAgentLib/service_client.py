@@ -208,6 +208,7 @@ class AgentServiceClient:
         profile_id: str | None = None,
         auto_approve_tools: bool = False,
         work_mode: str | None = None,
+        supports_user_input: bool = False,
     ) -> SessionInfo:
         requested_workspace = str(workspace or "").strip()
         if not requested_workspace:
@@ -221,6 +222,7 @@ class AgentServiceClient:
                 "profile_id": profile_id or None,
                 "auto_approve_tools": bool(auto_approve_tools),
                 "replace_existing": False,
+                **({"supports_user_input": True} if supports_user_input else {}),
                 **({"work_mode": work_mode} if work_mode is not None else {}),
             },
         )
@@ -261,6 +263,9 @@ class AgentServiceClient:
             f"/v1/sessions/{parse.quote(session_id)}/tool-approval",
             {"call_id": call_id, "approved": bool(approved)},
         )
+
+    def respond_to_user_input(self, session_id: str, response: dict[str, Any]) -> dict[str, Any]:
+        return self._request_json("POST", f"/v1/sessions/{parse.quote(session_id)}/user-input-response", response)
 
     def approve_plan(
         self,

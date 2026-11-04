@@ -47,6 +47,7 @@ from backend.stage_guard import validate_stage_result_evidence
 from backend.task_routing import is_slicer_instruction
 from backend.truncation import TruncationPolicy, formatted_truncate_text
 from backend.image_observations import view_image
+from backend.user_input import request_user_input, current_user_input_handler
 from backend.slicer_tools import (
     mcp_slicer_capture_screenshot,
     mcp_slicer_execute_python_code,
@@ -554,49 +555,6 @@ def _init_executor_log_path(env: Dict[str, str]) -> Optional[str]:
     return str(target / f"executor_{timestamp}_{suffix}.jsonl")
 
 
-def ask_user(question: str) -> str:
-    if _get_agent_role() != "executor":
-        return "[error] ask_user is restricted to executor role"
-    text = (question or "").strip()
-    if not text:
-        return "[error] question is required"
-    log_dir = os.environ.get("LOG_DIR", "")
-    if not log_dir:
-        return "[error] LOG_DIR not set for ask_user"
-    ask_dir = Path(log_dir) / "ask_user"
-    ask_dir.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d_%H%M%S")
-    qid = f"q_{stamp}_{uuid.uuid4().hex[:8]}"
-    question_path = ask_dir / f"{qid}.json"
-    response_path = ask_dir / f"{qid}.response.json"
-    payload = {"id": qid, "question": text, "ts": time.time()}
-    try:
-        question_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    except Exception as exc:  # noqa: BLE001
-        return f"[error] failed to write ask_user question: {exc}"
-    timeout = float(os.environ.get("ASK_USER_TIMEOUT", "0") or 0)
-    poll_interval = float(os.environ.get("ASK_USER_POLL_INTERVAL", "0.2") or 0.2)
-    start = time.monotonic()
-    while True:
-        if response_path.exists():
-            try:
-                content = response_path.read_text(encoding="utf-8").strip()
-            except Exception:
-                content = ""
-            if content:
-                try:
-                    parsed = json.loads(content)
-                    response = str(parsed.get("response", "")).strip()
-                except Exception:
-                    response = content
-                if response:
-                    return response
-            return "[error] empty ask_user response"
-        if timeout and (time.monotonic() - start) >= timeout:
-            return "[error] ask_user timed out waiting for response"
-        time.sleep(poll_interval)
-
-
 def _extract_output_paths_from_summary(summary: Any, max_items: int = 40) -> List[str]:
     text = str(summary or "")
     if not text.strip():
@@ -754,8 +712,8 @@ def _run_executor_stage_impl(
                 "allow mcp_slicer_execute_python_code only for scene glue "
                 "(load volume/mask, node binding, display control), "
                 "and prefer Slicer-first routing. If repeated non-retryable module "
-                "errors occur, you may take one bounded fallback route and must "
-                "state the fallback reason explicitly.\n\n"
+                "errors occur, only an authorized equivalent interface repair is permitted; "
+                "a material method change requires request_user_input before dependent work.\n\n"
                 + normalized_instruction
             )
     effective_protocol_id = protocol_id
@@ -780,7 +738,7 @@ def _run_executor_stage_impl(
     timeout = float(os.environ.get("EXECUTE_STAGE_TIMEOUT", "0") or 0)
     poll_interval = float(os.environ.get("TOOL_POLL_INTERVAL", "0.2") or 0.2)
     cancel_token = cancel_generation()
-    with ExecutorApprovalBroker(current_executor_approval_handler()) as approval_broker:
+    with ExecutorApprovalBroker(current_executor_approval_handler(), current_user_input_handler()) as approval_broker:
         env[EXECUTOR_APPROVAL_DIR_ENV] = approval_broker.environment_value
         proc = _spawn_process(
             [sys.executable, "-m", "backend.executor"],
@@ -1308,7 +1266,9 @@ def _wait_with_control(
             return "cancelled", stdout, f"[error] {cancel_message}", None
         if on_poll is not None:
             try:
+                pause_start = time.monotonic()
                 on_poll()
+                start += time.monotonic() - pause_start
             except Exception:
                 _terminate_process(proc)
                 _finalize_capture(proc, context, "approval broker failure")
@@ -1334,6 +1294,15 @@ def build_tools(
     include_executor: bool = True,
 ) -> Dict[str, ToolSpec]:
     tools: List[ToolSpec] = [
+        ToolSpec(tool=StructuredTool.from_function(
+            func=request_user_input,
+            name="request_user_input",
+            description=("Ask the user a material unresolved question and wait for their explicit answer. "
+                         "Available to Main and Executor alike. Offer 2–4 concise options or none for free text, "
+                         "1–3 questions total. The UI always permits custom text; do not add an Other option. "
+                         "Call alone: companion tools in the same batch are deferred. "
+                         "Use for method/cost/data ambiguity or a manual-edit handoff; not routine approvals."),
+        )),
         ToolSpec(
             tool=StructuredTool.from_function(
                 func=list_protocols,

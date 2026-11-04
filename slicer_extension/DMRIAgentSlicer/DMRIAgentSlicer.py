@@ -4,6 +4,7 @@ import os
 import queue
 import time
 import textwrap
+import threading
 from functools import partial
 from pathlib import Path
 from typing import Any, Optional
@@ -23,6 +24,7 @@ from DMRIAgentLib.runtime_bootstrap import peek_runtime_manager
 from DMRIAgentLib.activity_summary import plan_review, tool_activity, tool_outcome, tool_review, review_html
 from DMRIAgentLib.markdown_render import render_markdown_fragment
 from DMRIAgentLib.chat_render import render_conversation
+from DMRIAgentLib.question_card import QuestionCard, answer_summary
 from DMRIAgentLib.scene_assets import (
     SceneAssetRegistry,
     collect_file_metadata,
@@ -190,6 +192,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._event_timer.connect("timeout()", self._drain_pending_events)
         self._event_timer.start()
         self.pending_approval: Optional[dict[str, str]] = None
+        self._resolved_question_ids: set[str] = set()
         self.transcript_entries: list[dict[str, Any]] = []
         self._tool_activity_by_call: dict[str, int] = {}
         self._reasoning_activity_index: Optional[int] = None
@@ -562,10 +565,12 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.conversation_card = self._build_conversation_card()
         self.activity_card = self._build_activity_card()
         self.approval_card = self._build_approval_card()
+        self.question_card = QuestionCard(self.on_user_input_submit)
         self.prompt_card = self._build_prompt_card()
         layout.addWidget(self.conversation_card)
         layout.addWidget(self.activity_card)
         layout.addWidget(self.approval_card)
+        layout.addWidget(self.question_card.widget)
         layout.addWidget(self.prompt_card)
         layout.setStretch(0, 1)
         return box
@@ -991,6 +996,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         color = "#94A3B8"
         if self._cancel_pending:
             status = "Stopping…"
+        elif self.question_card.request is not None:
+            status, color = "Waiting for your answer", "#FBBF24"
         elif self.pending_approval is not None:
             status, color = "Approval needed", "#FBBF24"
         elif self._last_error_text:
@@ -1055,6 +1062,13 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             return
 
         alive = bool(status.get("alive"))
+        pending = status.get("pending_user_input")
+        if pending and status.get("phase") in {"awaiting_input", "resolving_input"}:
+            self._show_user_question(pending)
+            if status.get("phase") == "resolving_input":
+                self.question_card.set_submitted(True)
+        elif self.question_card.request is not None:
+            self._clear_user_question()
         subscribers = status.get("subscriberCount", 0)
         pid = status.get("pid", "—")
         workspace = status.get("workspace", self.logic.session.workspace)
@@ -1080,6 +1094,10 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             self.runtime_label.text = (
                 f"Waiting for {self.pending_approval['type']} approval · {age_text}"
             )
+            return
+
+        if self.question_card.request is not None:
+            self.runtime_label.text = f"Waiting for your answer · {age_text}"
             return
 
         if subscribers <= 0:
@@ -1137,6 +1155,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._session_generation += 1
         self.logic.shutdown()
         self.pending_approval = None
+        self._clear_user_question()
+        self._resolved_question_ids.clear()
         self.current_stream_index = None
         self._awaiting_response = False
         self._cancel_pending = False
@@ -1835,11 +1855,63 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
                 self._awaiting_response = False
                 self.add_entry("ERROR", str(payload))
 
+    def _clear_user_question(self):
+        was_visible = self.question_card.request is not None
+        self.question_card.clear()
+        if was_visible:
+            self.prompt_card.show()
+            self.transcript.setMinimumHeight(160)
+            self._apply_chat_height()
+
+    def _show_user_question(self, request):
+        if request.get("request_id") in self._resolved_question_ids:
+            return
+        newly_shown = not self.question_card.request or self.question_card.request["request_id"] != request.get("request_id")
+        self.question_card.show_request(request)
+        if newly_shown:
+            self.prompt_card.hide()
+            self.transcript.setMinimumHeight(100)
+            self._apply_chat_height()
+            qt.QTimer.singleShot(0, lambda: self._scroll_to_widget(self.question_card.widget))
+        self._awaiting_response = True
+        self.current_stream_index = None
+        self._render_chat_activity()
+
+    def on_user_input_submit(self, response):
+        generation = self._session_generation
+        def send():
+            try:
+                self.logic.respond_to_user_input(response)
+            except Exception as exc:
+                self._dispatch_event({"type": "user_input_invalid", "value": {
+                    "request_id": response["request_id"], "message": str(exc),
+                }}, generation)
+        threading.Thread(target=send, daemon=True, name="dmri-user-answer").start()
+
     def handle_event(self, payload):
         kind = payload.get("type")
         if payload.get("_sse_event") == "ready":
             self._set_session_status("Streaming", "#ECFDF3", "#065F46", "#86EFAC")
             self._set_stream_status("Ready", "#ECFDF3", "#065F46", "#86EFAC")
+            return
+        if kind == "user_input_requested":
+            self._show_user_question(payload["value"])
+            return
+        if kind == "user_input_resolved":
+            value = payload["value"]
+            request = value["request"]
+            request_id = request["request_id"]
+            if request_id not in self._resolved_question_ids:
+                self._resolved_question_ids.add(request_id)
+                self.add_entry("USER", answer_summary(request, value.get("response")))
+            if self.question_card.request and self.question_card.request["request_id"] == request_id:
+                self._clear_user_question()
+            self._render_chat_activity()
+            return
+        if kind == "user_input_invalid":
+            value = payload["value"]
+            if self.question_card.request and self.question_card.request["request_id"] == value.get("request_id"):
+                self.question_card.show_error(str(value.get("message") or "Please review your answer."))
             return
         if kind == "content":
             text = payload.get("value")
@@ -1860,6 +1932,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
                         self.render_transcript()
             return
         if kind == "finished":
+            self._clear_user_question()
             reply_index = self.current_stream_index
             scrollbar = self.transcript.verticalScrollBar()
             follow_reply = scrollbar.maximum - scrollbar.value <= 32 or self._transcript_scroll_pending
@@ -1886,6 +1959,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             self.add_entry("INFO", str(payload.get("value", "")))
             return
         if kind == "error":
+            self._clear_user_question()
             value = payload.get("value", {})
             if isinstance(value, dict):
                 message = value.get("error", {}).get("message", value)

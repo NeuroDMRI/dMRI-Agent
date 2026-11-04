@@ -58,6 +58,7 @@ from backend.image_observations import ImageObservation, offload_history_images
 from backend.system_prompt import get_executor_system_prompt
 from backend.task_routing import is_slicer_instruction
 from backend.tools import ToolSpec, build_tools
+from backend.user_input import decision_text
 from backend.truncation import TruncationPolicy, formatted_truncate_text
 
 
@@ -716,6 +717,7 @@ def run_executor(
     blocked_slicer_shell_count = 0
     slicer_module_failures: Dict[str, int] = {}
     rejected_tool_name = ""
+    input_unavailable = False
 
     for turn_idx in range(max_turns):
         history = _maybe_compress_history(
@@ -836,6 +838,10 @@ def run_executor(
                 output: str,
                 elapsed: float | None,
             ) -> None:
+                nonlocal input_unavailable
+                if name == "request_user_input":
+                    result = _parse_tool_output_json(output) or {}
+                    input_unavailable = result.get("status") == "needs_input"
                 if log_file:
                     _log(
                         log_file,
@@ -939,7 +945,7 @@ def run_executor(
                             same_failure_streak = max(same_failure_streak, 1)
                             last_failure_message = (
                                 non_retryable_message
-                                + " Soft guardrail: choose one alternative route or stop."
+                                + " Soft guardrail: preserve the authorized method in one bounded interface repair, ask request_user_input for a material method choice, or stop."
                             )
                         else:
                             repeated_signature = f"run_slicer_module:{module_name or '<unknown>'}:non_retryable"
@@ -996,7 +1002,21 @@ def run_executor(
                 on_start=on_start,
                 on_response=on_response,
                 approve=approve,
+                should_stop=lambda: bool(rejected_tool_name) or input_unavailable,
+                exclusive_tool_names=frozenset({"request_user_input"}),
             )
+            # Preserve exact decisions independently of later context summaries.
+            for message in history[-len(resolved_calls):]:
+                if getattr(message, "type", "") != "tool":
+                    continue
+                result = _parse_tool_output_json(str(message.content)) or {}
+                if result.get("status") == "answered" and "request" in result and "response" in result:
+                    history.append(HumanMessage(content=decision_text(result["request"], result["response"]),
+                                                additional_kwargs={"dmri_user_decision": True}))
+            if input_unavailable:
+                status = "needs_input"
+                summary = "User input is required; this client cannot collect it. No choice was made and dependent work was stopped."
+                break
             if rejected_tool_name:
                 status = "failed"
                 summary = (

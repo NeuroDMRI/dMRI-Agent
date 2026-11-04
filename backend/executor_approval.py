@@ -40,10 +40,11 @@ def current_executor_approval_handler() -> ExecutorApprovalHandler | None:
 
 
 class ExecutorApprovalBroker:
-    """Bridge dangerous child-executor calls back to the parent Agent session."""
+    """Relay child tool approvals and questions over one private process channel."""
 
-    def __init__(self, handler: ExecutorApprovalHandler | None) -> None:
+    def __init__(self, handler: ExecutorApprovalHandler | None, input_handler: Callable[[dict], str] | None = None) -> None:
         self.handler = handler
+        self.input_handler = input_handler
         self._temporary_directory: tempfile.TemporaryDirectory[str] | None = None
         self.root: Path | None = None
         self._handled: set[str] = set()
@@ -85,6 +86,21 @@ class ExecutorApprovalBroker:
             if not isinstance(request, dict) or request.get("request_id") != request_id:
                 continue
             self._handled.add(request_id)
+            if request.get("kind") == "user_input":
+                # Transport only: the child owns the question and resumes in
+                # place. Never coerce an answer to an approval boolean.
+                question = request.get("question") or {}
+                result = (
+                    self.input_handler(question) if self.input_handler is not None
+                    else json.dumps({"status": "needs_input", **question})
+                )
+                atomic_write_text(
+                    self.root / "responses" / f"{request_id}.json",
+                    json.dumps({"request_id": request_id, "result": result}),
+                    mode=0o600,
+                )
+                processed += 1
+                continue
             approved = False
             reason = "parent approval handler unavailable"
             if self.handler is not None:
@@ -110,6 +126,40 @@ class ExecutorApprovalBroker:
             )
             processed += 1
         return processed
+
+
+def request_executor_user_input(question: dict) -> str:
+    """Relay a child's question through the existing private parent channel."""
+    from backend.user_input import QuestionRequest
+    question = QuestionRequest.model_validate(question).model_dump()
+    configured = os.environ.get(EXECUTOR_APPROVAL_DIR_ENV)
+    unavailable = json.dumps({"status": "needs_input", **question}, ensure_ascii=False)
+    if not configured:
+        return unavailable
+    root = Path(configured).resolve()
+    if not (root / "requests").is_dir() or not (root / "responses").is_dir():
+        return unavailable
+    request_id = uuid.uuid4().hex
+    request_path = root / "requests" / f"{request_id}.json"
+    response_path = root / "responses" / f"{request_id}.json"
+    parent_pid = os.getppid()
+    atomic_write_text(request_path, json.dumps({
+        "request_id": request_id, "kind": "user_input", "question": question,
+    }), mode=0o600)
+    try:
+        # No timeout chooses an answer. Parent cancellation terminates the stage.
+        while root.is_dir() and os.getppid() == parent_pid:
+            try:
+                response = json.loads(response_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                time.sleep(0.1)
+                continue
+            if response.get("request_id") == request_id:
+                return str(response["result"])
+        return unavailable
+    finally:
+        request_path.unlink(missing_ok=True)
+        response_path.unlink(missing_ok=True)
 
 
 def request_executor_tool_approval(

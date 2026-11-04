@@ -90,8 +90,10 @@ class HistoryStore:
         limit: int = 200,
     ) -> list[dict[str, Any]]:
         from backend.image_observations import observation_from_text
+        from backend.user_input import decision_text
         _, content = self.read(workspace, session_id)
         messages: list[dict[str, Any]] = []
+        pending: dict[str, dict] = {}
         for line in content.splitlines():
             try:
                 record = json.loads(line)
@@ -100,6 +102,13 @@ class HistoryStore:
             if not isinstance(record, dict):
                 continue
             kind = record.get("type")
+            if kind == "user_decision":
+                if record.get("event") == "user_input_requested":
+                    pending[record["request_id"]] = record
+                elif record.get("event") == "user_input_resolved":
+                    request = record["request"]
+                    pending.pop(request["request_id"], None)
+                    messages.append({"role": "user_decision", "content": decision_text(request, record.get("response"))})
             if kind == "tool_response" and record.get("name") == "view_image":
                 ref = observation_from_text(record.get("output", ""))
                 if ref:
@@ -111,6 +120,8 @@ class HistoryStore:
                 messages.append({"role": "user", "content": text})
             elif kind == "llm":
                 messages.append({"role": "assistant", "content": text})
+        for request in pending.values():
+            messages.append({"role": "user_decision", "content": decision_text(request, None)})
         return messages[-limit:] if limit > 0 else messages
 
     def delete(self, workspace: str | os.PathLike[str], session_id: str) -> None:

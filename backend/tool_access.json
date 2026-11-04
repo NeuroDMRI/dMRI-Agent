@@ -18,6 +18,7 @@
   ],
   "roles": {
     "planner": [
+      "request_user_input",
       "list_protocols",
       "load_protocol",
       "load_protocol_resource",
@@ -48,6 +49,7 @@
       "execute_stage"
     ],
     "executor": [
+      "request_user_input",
       "list_protocols",
       "load_protocol",
       "load_protocol_resource",

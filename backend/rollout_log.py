@@ -373,6 +373,8 @@ def format_rollout_records(
         "tool_call_approval",
         "tool_args_parse_error",
         "history_restore",
+        "user_input_requested",
+        "user_input_resolved",
     }:
         return [
             {

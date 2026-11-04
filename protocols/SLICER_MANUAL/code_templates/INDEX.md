@@ -1,8 +1,7 @@
 # Find the next reference
 
-Read one row's topic, then follow only a necessary module/dependency link.
-Copy the literal `code_templates/...` path beside the chosen link, not its
-shorter relative hyperlink target. Resources load with
+Read one topic and necessary dependencies. Copy its literal `code_templates/...`
+path. Resources load with
 `load_protocol_resource(name="SLICER_MANUAL", relative_path=...)`.
 Do not read the directory recursively. An explain-only answer may need no tools
 beyond the relevant reference and focused installed help.
@@ -20,6 +19,7 @@ beyond the relevant reference and focused installed help.
 | Track, select or assess region-related fibers and missing inputs | [Region-related tractography](topics/tractography.md) (`code_templates/topics/tractography.md`) | [Tractography modules](modules/tractography.md) (`code_templates/modules/tractography.md`) |
 | Convert DWI, compute tensor/scalar maps | [Diffusion operations](topics/diffusion.md) (`code_templates/topics/diffusion.md`) | [Diffusion modules](modules/diffusion.md) (`code_templates/modules/diffusion.md`) |
 | Verify a run or plan a combined scenario | [Task composition and evidence](topics/composition.md) (`code_templates/topics/composition.md`) | Only the operation topics required by the input gaps |
+| Choose a method/cost or hand over manual work | [User choices](topics/choices.md) (`code_templates/topics/choices.md`) | Relevant operation topic |
 | A bounded operation failed | [Troubleshooting](topics/troubleshooting.md) (`code_templates/topics/troubleshooting.md`) | The exact module's missing parameter or help excerpt |
 
 For a worked illustration only: [Optional cases](examples/INDEX.md)

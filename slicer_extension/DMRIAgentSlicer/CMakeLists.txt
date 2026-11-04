@@ -13,6 +13,8 @@ set(MODULE_PYTHON_RESOURCES
   DMRIAgentLib/session_lifecycle.py
   DMRIAgentLib/service_integration.py
   DMRIAgentLib/activity_summary.py
+  DMRIAgentLib/question_card.py
+  DMRIAgentLib/chat_render.py
   DMRIAgentLib/markdown_render.py
   )
 

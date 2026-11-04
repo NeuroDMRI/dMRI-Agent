@@ -357,6 +357,12 @@ Scope (examples):
 6. Bind output nodes and save results
 7. Return summarized results (status, key outputs, next-step suggestions)
 
+A controlled fallback above permits an equivalent interface repair within the
+authorized method. A material scientific method, data-scope, installation or cost
+change requires `request_user_input` first unless already explicitly authorized.
+Main and Executor use the same question tool and resume in place. Preserve
+rejection, cancellation, hard-failure and integrity boundaries.
+
 ### 6.4 General constraints for ROI segmentation and tractography
 
 This section covers common tasks involving “specified brain-region segmentation + region-related tractography,” emphasizing generalizable constraints without hardcoding a single subject or region.

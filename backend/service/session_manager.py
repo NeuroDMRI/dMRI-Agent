@@ -22,6 +22,7 @@ from backend.model_config import (
 from backend.project_paths import PROJECT_ROOT
 from backend.rollout_log import iso_ts, project_log_key, redact_log_value, resolve_log_root, write_jsonl
 from backend.service.scene_auth import derive_scene_auth_token
+from backend.user_input import validate_response
 
 
 class SessionError(RuntimeError):
@@ -58,6 +59,8 @@ class ManagedSession:
     phase: str = "idle"
     current_turn_id: str | None = None
     current_plan_id: str | None = None
+    pending_user_input: dict[str, Any] | None = None
+    supports_user_input: bool = False
     log_secrets: tuple[str, ...] = ()
 
     def public_dict(self) -> dict[str, Any]:
@@ -74,6 +77,8 @@ class ManagedSession:
             "busy": self.phase != "idle",
             "current_turn_id": self.current_turn_id,
             "last_event_id": last_event_id or None,
+            "pending_user_input": self.pending_user_input,
+            "supports_user_input": self.supports_user_input,
         }
 
 
@@ -158,6 +163,7 @@ class SessionManager:
         auto_approve_tools: bool = False,
         replace_existing: bool = False,
         work_mode: str = "multi",
+        supports_user_input: bool = False,
     ) -> ManagedSession:
         from backend.request_controls import normalize_work_mode
         work_mode = normalize_work_mode(work_mode)
@@ -170,6 +176,9 @@ class SessionManager:
         async with workspace_lock:
             existing = self.active_session_for_workspace(workspace_path)
             if existing is not None and not replace_existing:
+                if supports_user_input and not existing.supports_user_input:
+                    await self.send_payload(existing.session_id, {"type": "client_capabilities", "supports_user_input": True})
+                    existing.supports_user_input = True
                 return existing
             if existing is not None:
                 await self.terminate(existing.session_id)
@@ -178,6 +187,7 @@ class SessionManager:
                 profile_id=profile_id,
                 auto_approve_tools=auto_approve_tools,
                 work_mode=work_mode,
+                supports_user_input=supports_user_input,
             )
 
     async def _spawn_session(
@@ -187,6 +197,7 @@ class SessionManager:
         profile_id: str | None,
         auto_approve_tools: bool,
         work_mode: str = "multi",
+        supports_user_input: bool = False,
     ) -> ManagedSession:
         config = self.model_config()
         profile = config.select(profile_id)
@@ -213,6 +224,7 @@ class SessionManager:
         )
         environment["PYTHONUNBUFFERED"] = "1"
         environment["DMRI_WORK_MODE"] = work_mode
+        environment["DMRI_USER_INPUT_ENABLED"] = "1" if supports_user_input else "0"
         environment["DMRI_MODEL_CONFIG"] = str(config.path)
         environment["DMRI_SECRETS_FILE"] = str(self.secrets.path)
         session_id = str(uuid.uuid4())
@@ -238,6 +250,7 @@ class SessionManager:
             process=process,
             created_at=datetime.now(timezone.utc).isoformat(),
             work_mode=work_mode,
+            supports_user_input=supports_user_input,
             log_secrets=tuple(self.secrets.load().values()) + (
                 derive_scene_auth_token(environment["DMRI_SERVICE_TOKEN"], session_id),
             ) if environment.get("DMRI_SERVICE_TOKEN") else tuple(self.secrets.load().values()),
@@ -306,6 +319,23 @@ class SessionManager:
                     self._reset_turn(session)
             raise
         return turn_id
+
+    async def send_user_input_response(self, session_id: str, payload: Mapping[str, Any]) -> None:
+        session = self.get(session_id)
+        async with self._lock:
+            pending = session.pending_user_input
+            if session.phase != "awaiting_input" or pending is None:
+                raise SessionBusy("This question is no longer waiting for an answer")
+            response = validate_response(pending, dict(payload))
+            # Claim once before I/O. Repeated clicks/reconnects cannot resume twice.
+            session.phase = "resolving_input"
+        try:
+            await self.send_payload(session_id, {"type": "user_input_response", **response})
+        except Exception:
+            async with self._lock:
+                if session.pending_user_input is pending and session.phase == "resolving_input":
+                    session.phase = "awaiting_input"
+            raise
 
     async def send_plan_response(
         self,
@@ -467,6 +497,7 @@ class SessionManager:
         session.phase = "idle"
         session.current_turn_id = None
         session.current_plan_id = None
+        session.pending_user_input = None
 
     def _update_turn_state(
         self,
@@ -480,6 +511,13 @@ class SessionManager:
         value = event.get("value") if isinstance(event.get("value"), Mapping) else {}
         if kind == "turn_started":
             session.phase = "running"
+        elif kind == "user_input_requested":
+            session.phase = "awaiting_input"
+            session.pending_user_input = dict(value)
+        elif kind == "user_input_resolved":
+            if session.pending_user_input and value.get("request", {}).get("request_id") == session.pending_user_input.get("request_id"):
+                session.pending_user_input = None
+                session.phase = "running"
         elif kind == "plan_ready":
             session.phase = "awaiting_plan"
             session.current_plan_id = str(value.get("planId") or "") or None

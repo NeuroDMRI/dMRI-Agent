@@ -28,6 +28,24 @@ The exposed methods and control names can change across revisions. Inspect
 current help or verified installed source when a method is unknown; a method-name
 list alone is not a safe effect-call specification.
 
+For a manual handoff, bind inspected `seg`, `reference`, and `segment_id`:
+
+```python
+slicer.util.selectModule("SegmentEditor")
+editor = slicer.modules.segmenteditor.widgetRepresentation().self().editor
+editor.setSegmentationNode(seg)
+editor.setSourceVolumeNode(reference)
+editor.setCurrentSegmentID(segment_id)
+editor.setActiveEffectByName("Paint")
+effect = editor.activeEffect()
+__execResult = {"segment": editor.currentSegmentID(),
+                "effect": effect.name if effect else None}
+```
+
+This selects Paint without applying it. `effect.name` is a PythonQt property,
+not a method. After verifying bindings, request user completion instead of
+guessing additional effect methods.
+
 ## ROI/markup distinction
 
 Markups provides spatial objects such as points, curves, planes and ROI boxes.

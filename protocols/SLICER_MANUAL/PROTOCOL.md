@@ -15,14 +15,14 @@ type: supplement
 
 ## Scope
 
-Use across Slicer module families and extensions; resolve unfamiliar modules
-through installed help and interfaces. Route by requested effects, not case
-names. Retain the selected processing Protocol's algorithms, order and user
+Cover all Slicer module families; resolve unfamiliar modules through installed
+help. Route by requested effects. Retain the selected processing Protocol's algorithms, order and user
 overrides; interface-only tasks need no pipeline. Examples are optional
 illustrations, not defaults.
 
 Reply in ordinary clinical language. Discover IDs, labels and installed controls
-from the scene; ask only when intent or data identity remains ambiguous.
+from the scene. Ask through `request_user_input` for unresolved intent, data
+identity, method/cost choices or manual-work handoffs; follow the index.
 Use existing authorization and approval settings, without confirmations for each
 inspection or requested display adjustment. Briefly explain the next meaningful
 step, then report evidence and limits.
@@ -46,9 +46,8 @@ validating its result. Return relevant node IDs and saved paths when produced.
 
 1. Load `code_templates/INDEX.md` for routing. Do not load every reference or
    generate an exhaustive module/schema inventory.
-2. Copy the literal resource path shown beside each link, such as
-   `code_templates/topics/modules.md`;
-   hyperlink targets alone are not tool arguments. Load **one topic** and, when needed, **one module card**
+2. Copy the literal resource path beside each link, e.g.
+   `code_templates/topics/modules.md`. Load **one topic** and, when needed, **one module card**
    from its explicit links. Stop reading once the operation can be grounded.
 3. Use `run_slicer_module(action="inspect", module=...)` for a specific module.
    If its compact response omits needed fields, use the focused parameter reader
@@ -60,7 +59,7 @@ validating its result. Return relevant node IDs and saved paths when produced.
    only for an identified dependency or failure; do not preload troubleshooting.
 
 The installed schema and verified public interfaces take precedence over a stale
-example. No module card asserts exhaustive support for arbitrary third-party GUIs.
+example. Module cards do not guarantee arbitrary third-party GUI support.
 
 ## Quality Control
 

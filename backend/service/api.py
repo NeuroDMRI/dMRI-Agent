@@ -20,6 +20,7 @@ from backend.model_config import ModelConfigError, resolve_profile_api_key, vali
 from backend.project_paths import PROJECT_ROOT, PROJECT_VERSION
 from backend.protocol_registry import iter_protocol_entries
 from backend.request_controls import normalize_protocol_ids
+from backend.user_input import UserInputResponse
 from backend.service.history_store import HistoryError, HistoryNotFound, HistoryStore
 from backend.service.lease_manager import ServiceLeaseManager
 from backend.service.model_catalog import ModelCatalogError, fetch_model_catalog
@@ -39,6 +40,7 @@ class CreateSessionRequest(BaseModel):
     auto_approve_tools: bool = False
     replace_existing: bool = False
     work_mode: Literal["single", "multi"] = "multi"
+    supports_user_input: bool = False
 
 
 class MessageRequest(BaseModel):
@@ -50,7 +52,7 @@ class MessageRequest(BaseModel):
 
 
 class HistoryMessage(BaseModel):
-    role: Literal["user", "assistant", "tool_image"]
+    role: Literal["user", "assistant", "tool_image", "user_decision"]
     content: str
     image: dict[str, Any] | None = None
 
@@ -556,6 +558,7 @@ def create_app(
                 auto_approve_tools=request.auto_approve_tools,
                 replace_existing=request.replace_existing,
                 work_mode=request.work_mode,
+                supports_user_input=request.supports_user_input,
             )
             payload = session.public_dict()
             payload["reused"] = existing is session and not request.replace_existing
@@ -621,6 +624,14 @@ def create_app(
                 session_id,
                 {"type": "tool_call_response", "callId": request.call_id, "approved": request.approved},
             )
+            return {"ok": True}
+        except Exception as exc:
+            raise _http_error(exc) from exc
+
+    @app.post("/v1/sessions/{session_id}/user-input-response")
+    async def user_input_response(session_id: str, request: UserInputResponse) -> dict[str, bool]:
+        try:
+            await service.send_user_input_response(session_id, request.model_dump())
             return {"ok": True}
         except Exception as exc:
             raise _http_error(exc) from exc

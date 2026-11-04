@@ -18,6 +18,7 @@ space, including parent transforms. For discrete masks requiring another grid,
 use nearest-neighbor interpolation on a copy after the mapping is established.
 Confirm nonempty samples and report valid/invalid counts. Do not silently remove
 zeros, clip FA into [0,1], change masks or drop outliers to improve results.
+Positive FA alone does not establish brain-tissue membership or anatomical validity.
 
 ## Choose the appropriate operation
 

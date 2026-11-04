@@ -29,6 +29,9 @@ The [Slicer Operations Manual](protocols/SLICER_MANUAL/PROTOCOL.md) provides ref
 
 In **Settings → Work mode**, choose **Single role** for direct Slicer assistance or **Multi role** for long pipelines with stage Executors. Both use the same Main Agent and conversation. Switching while idle applies to the next message without clearing history. Slicer defaults to Single role and remembers your choice; the backend API retains Multi role as its compatibility default. Model switching remains a separate action that starts a new chat.
 
+When a material choice is unresolved, either role can ask through the same question card: select an option or type an answer, then continue. Auto approve never answers questions. Manual editing can take place in Slicer while the caller waits; the Agent checks the edited data before using it. Reconnecting preserves a live pending question; restarting a backend requires a fresh question.
+
+
 Image viewing uses the current tool-approval settings and selected model. Unknown model routes require an explicit `image_input: true` declaration in their model profile; `false` disables image input. Images remain local until a view is requested. Up to four distinct recent images are sent for at most two model replies in the current user turn. Older images become references that can be reopened explicitly. Compression keeps recorded observations and references, preserving pending images that the model has not yet inspected; restored history does not automatically resend old pixels.
 
 ## Update or uninstall

@@ -55,7 +55,9 @@ def controlled_user_prompt(text: str, mode: TurnMode, protocol_ids: list[str]) -
         controls.append(
             "This is a planning-only turn. You may inspect with the available read-only tools, "
             "but you must not execute processing, install or remove software, write files, change "
-            "memory or Protocols, request approval, or delegate to an Executor. Return a concrete plan "
+            "memory or Protocols, request approval, or delegate to an Executor. "
+            "You may use request_user_input to resolve material choices before finalizing the plan; "
+            "answers clarify intent and do not approve execution. Return a concrete plan "
             "with inputs, outputs, stages, QC, failure boundaries, and approval points. Load each "
             "selected Protocol at most once and do not inspect unrelated Protocols. If the user did not "
             "provide a concrete data path, list it as a required input; do not scan the workspace, "
