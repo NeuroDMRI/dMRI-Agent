@@ -12,7 +12,7 @@
 [![pydicom](https://img.shields.io/badge/DICOM-pydicom-3776AB)](protocols/DICOM_BIDS/PROTOCOL.md)
 [![License](https://img.shields.io/badge/License-MIT-4D7587)](LICENSE)
 
-[Overview](#overview) | [Demo](#demo) | [Installation](#installation) | [Quick Start](#quick-start) | [Protocols](#protocols) | [Dependencies](#key-dependencies) | [Development](#development) | [License](#license)
+[Demo](#demo) | [Overview](#overview) | [Installation](#installation) | [Quick Start](#quick-start) | [Protocols](#protocols) | [Dependencies](#key-dependencies) | [Development](#development) | [License](#license)
 
 </div>
 
@@ -26,6 +26,19 @@ the evidence.
 
 Research software. Not intended for clinical use. **3D Slicer is the only
 frontend in this release.**
+
+---
+
+## Demo
+
+[![Animated preview: sample DWI to CC-region streamlines — click for the full video](https://raw.githubusercontent.com/NeuroDMRI/dMRI-Agent/main/assets/dwi-cc-demo-preview.gif)](https://github.com/NeuroDMRI/dMRI-Agent/raw/refs/heads/main/assets/dwi-cc-demo.mp4)
+
+**[Watch the English demo (2:26, MP4)](https://github.com/NeuroDMRI/dMRI-Agent/raw/refs/heads/main/assets/dwi-cc-demo.mp4)**
+— a real DeepSeek Flash run from sample DWI to FA, ROI-seeded UKF tractography
+and a saved 3D scene. The Agent asks how to obtain the ROI, then continues from
+a user-provided segmentation in Slicer. English captions; ROI loading and pauses
+omitted, processing accelerated, final orbit recorded after reopening the saved
+scene. This demonstrates the workflow, not anatomical segmentation validation.
 
 ---
 
@@ -59,19 +72,6 @@ an imaging workflow.
 
 ---
 
-## Demo
-
-[![Preview: sample DWI to CC-region streamlines](https://raw.githubusercontent.com/azurezhangwei/dMRI-Agent/main/assets/dwi-cc-demo-preview.gif)](https://github.com/azurezhangwei/dMRI-Agent/raw/refs/heads/main/assets/dwi-cc-demo.mp4)
-
-**[Watch the English demo (2:26, MP4)](https://github.com/azurezhangwei/dMRI-Agent/raw/refs/heads/main/assets/dwi-cc-demo.mp4)**
-— a real DeepSeek Flash run from sample DWI to FA, ROI-seeded UKF tractography
-and a saved 3D scene. The Agent asks how to obtain the ROI, then continues from
-a user-provided segmentation in Slicer. English captions; ROI loading and pauses
-omitted, processing accelerated, final orbit recorded after reopening the saved
-scene. This demonstrates the workflow, not anatomical segmentation validation.
-
----
-
 ## Installation
 
 ### Get dMRI-Agent
@@ -79,11 +79,11 @@ scene. This demonstrates the workflow, not anatomical segmentation validation.
 Install **3D Slicer 5.6 or newer**, then choose either route:
 
 - **Release package:** download `dmri-agent-<version>.zip` from
-  [Releases](https://github.com/azurezhangwei/dMRI-Agent/releases) and extract it.
+  [Releases](https://github.com/NeuroDMRI/dMRI-Agent/releases) and extract it.
 - **Source checkout:** clone the repository:
 
 ```bash
-git clone https://github.com/azurezhangwei/dMRI-Agent.git
+git clone https://github.com/NeuroDMRI/dMRI-Agent.git
 cd dMRI-Agent
 ```
 
@@ -351,7 +351,7 @@ provenance limitations and redistribution considerations.
 ## Support
 
 For questions, bug reports or feature requests, open a
-[GitHub issue](https://github.com/azurezhangwei/dMRI-Agent/issues). Include the
+[GitHub issue](https://github.com/NeuroDMRI/dMRI-Agent/issues). Include the
 platform, Slicer version, Protocol and relevant error evidence; remove API keys,
 identifiable participant information and sensitive paths before sharing logs.
 

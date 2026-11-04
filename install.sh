@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPOSITORY_URL="${DMRI_AGENT_REPOSITORY:-https://github.com/azurezhangwei/dMRI-Agent.git}"
+REPOSITORY_URL="${DMRI_AGENT_REPOSITORY:-https://github.com/NeuroDMRI/dMRI-Agent.git}"
 MACOS_DEFAULT_INSTALL=0
 if [[ -n "${DMRI_AGENT_INSTALL_DIR:-}" ]]; then
   INSTALL_DIR="$DMRI_AGENT_INSTALL_DIR"
