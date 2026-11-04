@@ -98,10 +98,10 @@ Parallelization and resource guidance:
 
 ### 1.1 Expected inputs
 
-- dMRI：
+- dMRI:
   - `sub-*/dwi/sub-*_dwi.nii.gz` + `.bval` + `.bvec` + `.json`
   - Or `sub-*/ses-*/dwi/sub-*_ses-*_dwi.nii.gz` + `.bval` + `.bvec` + `.json`
-- T1w：
+- T1w:
   - `sub-*/anat/sub-*_T1w.nii.gz`
   - Or `sub-*/ses-*/anat/sub-*_ses-*_T1w.nii.gz`
 - If `ses-*` is present, treat every `sub-*/ses-*` as an independent unit; do not revert to subject-only processing later.
@@ -183,12 +183,12 @@ Default algorithms, templates, and execution constraints for this stage are full
 
 ### 2.2 Default algorithms
 
-- brain mask：DIPY `median_otsu`
-- denoise：MRtrix `dwidenoise`
-- gibbs：DIPY `gibbs_removal`
-- topup：FSL `topup`
+- brain mask: DIPY `median_otsu`
+- denoise: MRtrix `dwidenoise`
+- gibbs: DIPY `gibbs_removal`
+- topup: FSL `topup`
 - Eddy: FSL `eddy` (prefer the GPU version)
-- tractography：UKF tractography
+- tractography: UKF tractography
 
 Mandatory `topup` eligibility constraints:
 - Run only with a standard reverse-PE pair on the same axis with opposite polarities, for example `j/j-`, `i/i-`, or `k/k-`.
@@ -251,7 +251,7 @@ Stage checks (required):
 - `brain_mask`: expect a nonempty mask covering the main brain parenchyma in DWI space; verify existence, matching dimensions, and nonemptiness.
 - `topup`: if run, expect field estimates and reference outputs suitable for distortion correction; verify valid `acqp.txt` and existing `topup_results`.
 - `eddy`: expect corrected DWI, corresponding rotated gradients, and logs suitable for tractography; verify corrected DWI, rotated bvec, and logs exist, with `acqp/index` matching volume counts.
-- `tractography`：
+- `tractography`:
   - Expect a clearly nonempty whole-brain tractogram; common results are relatively large VTK/VTP files, typically hundreds of thousands to millions of streamlines rather than near-empty small bundles.
   - The output tractogram exists and is nonempty.
   - For batch processing, prefer `code_templates/ukf_tractography_parallel_units.sh`; do not revert to per-unit serial execution without evidence.

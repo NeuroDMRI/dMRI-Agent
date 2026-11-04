@@ -88,9 +88,9 @@ Parallelization and resource guidance:
 
 Each subject directory usually contains a `single_shell/` subdirectory with the following key files:
 
-- DWI：`<subject>.nii.gz`
-- bval：`<subject>.bval`
-- bvec：`<subject>.bvec`
+- DWI: `<subject>.nii.gz`
+- bval: `<subject>.bval`
+- bvec: `<subject>.bvec`
 - Brain mask: `<subject>_bse-multi_BrainMask.nii.gz` or an equivalent mask; if the original directory has no mask, the Agent may include mask generation in Stage 1.
 
 If naming differs, treat the user-specified subject directory as this processing unit. Original filename prefixes may differ from the directory identifier; match inputs within the directory using common filename suffixes, acquisition directions, and actual DWI/bval/bvec contents. Do not scan or compare other subject directories solely because prefixes differ, and do not rename original files unnecessarily. If one subject has multiple acquisitions such as AP/PA, inspect each acquisition's bval, bvec, and volume count first, and select DWI with enough diffusion directions for tensor fitting; an acquisition containing only a few reverse-phase-encoded b=0 images is not a second DTI fitting unit. Report ambiguity if the appropriate input set still cannot be determined.

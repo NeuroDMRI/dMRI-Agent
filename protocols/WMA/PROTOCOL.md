@@ -122,10 +122,10 @@ Example structure (placeholders):
 - Run `denoise` and `gibbs unring` only when explicitly requested by the user or required by data quality; do not proactively add them
 
 ### 2.3 Default Algorithm Choices (When Unspecified by the User)
-- brain mask：DIPY `median_otsu`
-- denoise：MRtrix `dwidenoise`
-- gibbs：DIPY `gibbs_removal`
-- topup：FSL `topup`
+- brain mask: DIPY `median_otsu`
+- denoise: MRtrix `dwidenoise`
+- gibbs: DIPY `gibbs_removal`
+- topup: FSL `topup`
 - eddy: FSL `eddy` (prefer the GPU version)
 
 ### 2.4 Brain Mask (Required)

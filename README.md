@@ -275,7 +275,11 @@ To also remove saved keys, settings, logs, image attachments and managed Protoco
 | `scripts/` | Installers, launchers, Protocol validation and release checks. |
 
 Use an existing `protocols/<id>/` package as a reference when extending a
-workflow. From the repository root, validate a package and check source hygiene:
+workflow. Write new and updated Protocol documentation in English, including
+metadata, examples, supporting references and code comments. Preserve the original
+meaning, parameters and workflow when translating existing content.
+
+From the repository root, validate a package and check source hygiene:
 
 ```bash
 python scripts/validate_protocol_package.py protocols/DDSurfer

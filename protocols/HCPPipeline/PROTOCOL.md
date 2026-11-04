@@ -75,15 +75,15 @@ Instructions and scripts are separate:
 
 Each subject must have the following HCP-style `unprocessed/3T/` inputs:
 
-- T1w：`<subject>_3T_T1w_MPR1.nii.gz`
-- T2w：`<subject>_3T_T2w_SPC1.nii.gz`
-- FieldMap magnitude：`<subject>_3T_FieldMap_Magnitude.nii.gz`
-- FieldMap phase：`<subject>_3T_FieldMap_Phase.nii.gz`
-- Diffusion RL：
+- T1w: `<subject>_3T_T1w_MPR1.nii.gz`
+- T2w: `<subject>_3T_T2w_SPC1.nii.gz`
+- FieldMap magnitude: `<subject>_3T_FieldMap_Magnitude.nii.gz`
+- FieldMap phase: `<subject>_3T_FieldMap_Phase.nii.gz`
+- Diffusion RL:
   - `<subject>_3T_DWI_dir95_RL.nii.gz`
   - `<subject>_3T_DWI_dir96_RL.nii.gz`
   - `<subject>_3T_DWI_dir97_RL.nii.gz`
-- Diffusion LR：
+- Diffusion LR:
   - `<subject>_3T_DWI_dir95_LR.nii.gz`
   - `<subject>_3T_DWI_dir96_LR.nii.gz`
   - `<subject>_3T_DWI_dir97_LR.nii.gz`
@@ -127,10 +127,10 @@ Log directory:
 
 ### 2.2 Required Inside the Container
 
-- HCP pipelines：`/workspace/HCPpipelines`
-- FSL：`/opt/fsl`
-- FreeSurfer：`/opt/freesurfer`
-- Connectome Workbench：`/opt/workbench/bin_linux64/wb_command`
+- HCP pipelines: `/workspace/HCPpipelines`
+- FSL: `/opt/fsl`
+- FreeSurfer: `/opt/freesurfer`
+- Connectome Workbench: `/opt/workbench/bin_linux64/wb_command`
 
 ### 2.3 Key Environment Variables
 
@@ -152,7 +152,7 @@ Mandatory constraints:
   `set +u` before `source` of third-party initialization scripts, then restore it afterward; do not directly classify
   undefined-variable errors triggered by strict nounset mode as runtime fatal blockers.
 - Verify runtime availability using actual commands and protocol entry-point scripts, such as `command -v recon-all`,
-  `recon-all -version`、`command -v wb_command`、`wb_command -version`，
+  `recon-all -version`, `command -v wb_command`, `wb_command -version`,
   and the startup results of `code_templates/run_hcp_batch.sh` / `run_hcp_subject.sh`.
 
 ---

@@ -82,7 +82,7 @@ dcm2niix -z y -b y -m y -f %p_%s -o /output/path /dicom/path
 ### 2.1 Installation location
 - Path: `/opt/freesurfer`
 - Activation script: `/opt/freesurfer/SetUpFreeSurfer.sh`
-- license：`/opt/freesurfer/license.txt`
+- license: `/opt/freesurfer/license.txt`
 
 ### 2.2 Required settings before execution
 
