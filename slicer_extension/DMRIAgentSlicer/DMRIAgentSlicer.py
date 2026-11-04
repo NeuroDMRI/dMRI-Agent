@@ -85,6 +85,14 @@ MAX_TREE_DEPTH = 5
 MAX_TREE_ITEMS_PER_DIR = 150
 CHAT_MINIMUM_HEIGHT = 300
 CHAT_DEFAULT_HEIGHT = 600
+MODULE_HELP_TEXT = (
+    "A guided Slicer front-end for dMRI-Agent. Browse data, load files into the scene, "
+    "review approvals, and run protocol-driven diffusion MRI workflows."
+)
+MODULE_ACKNOWLEDGEMENT_TEXT = (
+    "Developed by Fan’s Lab. "
+    "Main contributors: Wei Zhang, Chengjin Li, and Guanlin Huang."
+)
 
 class DMRIAgentSlicer(ScriptedLoadableModule):
     def __init__(self, parent):
@@ -93,14 +101,8 @@ class DMRIAgentSlicer(ScriptedLoadableModule):
         self.parent.categories = ["Diffusion MRI"]
         self.parent.dependencies = []
         self.parent.contributors = ["Fan’s Lab", "Wei Zhang", "Chengjin Li", "Guanlin Huang"]
-        self.parent.helpText = (
-            "A guided Slicer front-end for dMRI-Agent. Browse data, load files into the scene, "
-            "review approvals, and run protocol-driven diffusion MRI workflows."
-        )
-        self.parent.acknowledgementText = (
-            "Developed by Fan’s Lab. "
-            "Main contributors: Wei Zhang, Chengjin Li, and Guanlin Huang."
-        )
+        self.parent.helpText = MODULE_HELP_TEXT
+        self.parent.acknowledgementText = MODULE_ACKNOWLEDGEMENT_TEXT
         slicer.app.connect("aboutToQuit()", self._release_runtime)
 
 
@@ -235,6 +237,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         for widget in (self.transcript, self.transcript.viewport()):
             widget.installEventFilter(self._chat_wheel_filter)
         self.workspace_card = self._build_workspace_card()
+        self.help_card = self._build_help_card()
         self.chat_resize_handle = self._build_chat_resize_handle()
         slicer.app.connect("aboutToQuit()", self._remove_chat_event_filters)
 
@@ -242,6 +245,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.layout.addWidget(self.chat_card, 0)
         self.layout.addWidget(self.chat_resize_handle, 0)
         self.layout.addWidget(self.workspace_card, 0)
+        self.layout.addWidget(self.help_card, 0)
         self.layout.addStretch(1)
         self.layout.setSpacing(6)
         self.layout.setSizeConstraint(qt.QLayout.SetMinimumSize)
@@ -292,7 +296,43 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         qt.QTimer.singleShot(150, self._refresh_runtime_status)
         qt.QTimer.singleShot(0, self._fit_initial_chat_height)
 
+    def enter(self):
+        if getattr(self, "_module_panel_state", None) is not None:
+            return
+        window = slicer.util.mainWindow()
+        if window is None:
+            return
+        dock = slicer.util.findChild(window, "PanelDockWidget")
+        panel = slicer.util.findChild(window, "ModulePanel")
+        # Keep Slicer's original title widget (including docking controls) so
+        # other modules retain exactly the panel appearance they had before.
+        title = dock.titleBarWidget()
+        compact_title = qt.QWidget(dock)
+        compact_title.setObjectName("DMRIAgentCompactTitle")
+        compact_title.setFixedHeight(0)
+        self._module_panel_state = (dock, panel, title, panel.helpAndAcknowledgmentVisible, compact_title)
+        dock.setTitleBarWidget(compact_title)
+        panel.helpAndAcknowledgmentVisible = False
+        self._chat_fit_timer.start()
+
+    def exit(self):
+        self._restore_module_panel()
+
+    def _restore_module_panel(self):
+        state = getattr(self, "_module_panel_state", None)
+        self._module_panel_state = None
+        if state is None:
+            return
+        dock, panel, title, help_visible, compact_title = state
+        try:
+            dock.setTitleBarWidget(title)
+            panel.helpAndAcknowledgmentVisible = help_visible
+            compact_title.deleteLater()
+        except RuntimeError:
+            pass  # The main window may already be gone during application shutdown.
+
     def cleanup(self):
+        self._restore_module_panel()
         self._remove_chat_event_filters()
         if hasattr(self, "_transcript_render_revision"):
             self._transcript_render_revision += 1
@@ -559,8 +599,12 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
                     viewport.installEventFilter(wheel_filter)
                 if self.workspace_card.collapsed:
                     self._files_header_height = int(self.workspace_card.height)
+                if self.help_card.collapsed:
+                    self._help_header_height = int(self.help_card.height)
                 top = self.chat_card.mapTo(viewport, qt.QPoint(0, 0)).y() + parent.verticalScrollBar().value
-                available = int(viewport.height) - max(0, top) - getattr(self, "_files_header_height", 28) - 32
+                available = (int(viewport.height) - max(0, top)
+                             - getattr(self, "_files_header_height", 28)
+                             - getattr(self, "_help_header_height", 28) - 38)
                 self._set_chat_height(available, user=False)
                 return
             parent = parent.parentWidget()
@@ -660,6 +704,20 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             target.setFocus()
         except Exception:
             pass
+
+    def _build_help_card(self):
+        box = ctk.ctkCollapsibleButton()
+        box.setText("Help && Acknowledgement")
+        box.setObjectName("AgentHelpCard")
+        layout = qt.QVBoxLayout(box)
+        layout.setContentsMargins(10, 18, 10, 10)
+        for text in (MODULE_HELP_TEXT, MODULE_ACKNOWLEDGEMENT_TEXT):
+            label = qt.QLabel(text)
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(qt.Qt.TextSelectableByMouse)
+            layout.addWidget(label)
+        box.collapsed = True
+        return box
 
     def _build_workspace_card(self):
         box = ctk.ctkCollapsibleButton()
