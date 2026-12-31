@@ -40,8 +40,9 @@ wording.
 4. If a suitable tractogram exists, select using a verified filter. SlicerDMRI
    `FiberBundleLabelSelect` supports label inclusion/exclusion; read
    [tractography modules](../modules/tractography.md) (`code_templates/modules/tractography.md`) for that interface.
-   Prefer this installed selector over a custom point-only loop, which can miss
-   crossings between stored points.
+   For endpoint pairs, multiple binary segments or crossings between stored
+   samples, read `slicer_manual(module="tractography", section="BundleSelection")`.
+   For anatomical names check the NamedBundles section before selecting a method.
 5. If tracking is required, load the appropriate pipeline (for example WMA),
    verify preprocessing/mask/gradient prerequisites, and state the added work.
    ROI-seeded tracking is a candidate-generation option; it does not guarantee

@@ -1,5 +1,8 @@
 # Module reference families
 
+See the [built-in module index](../../PROTOCOL.md) for individual modules.
+The family references below also cover optional extensions.
+
 Use this index only after resolving the operation; load one card, not all cards.
 These cards explain relationships and pitfalls. The running installation is the
 source of complete names, fields, ranges and version-specific defaults.

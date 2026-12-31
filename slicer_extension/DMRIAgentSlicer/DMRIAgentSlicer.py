@@ -1,4 +1,3 @@
-import html
 import json
 import os
 import queue
@@ -9,7 +8,6 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Optional
 
-import ctk
 import qt
 import slicer
 from slicer.ScriptedLoadableModule import (
@@ -19,19 +17,13 @@ from slicer.ScriptedLoadableModule import (
 )
 
 from DMRIAgentLib.service_client import ServiceError
+from DMRIAgentLib.case_panel import CasesPanel
 from DMRIAgentLib.service_integration import ServiceWidgetMixin, ServiceSlicerLogic
 from DMRIAgentLib.runtime_bootstrap import peek_runtime_manager
 from DMRIAgentLib.activity_summary import plan_review, tool_activity, tool_outcome, tool_review, review_html
 from DMRIAgentLib.markdown_render import render_markdown_fragment
 from DMRIAgentLib.chat_render import render_conversation
 from DMRIAgentLib.question_card import QuestionCard, answer_summary
-from DMRIAgentLib.scene_assets import (
-    SceneAssetRegistry,
-    collect_file_metadata,
-    default_workspace_roots,
-    detect_file_kind,
-    infer_space,
-)
 
 
 UI_FONT_FAMILY = "Noto Sans CJK SC"
@@ -45,60 +37,27 @@ MONO_FONT_STACK = (
 )
 
 
-SCENE_NODE_CLASSES = [
-    "vtkMRMLDiffusionWeightedVolumeNode",
-    "vtkMRMLScalarVolumeNode",
-    "vtkMRMLLabelMapVolumeNode",
-    "vtkMRMLSegmentationNode",
-    "vtkMRMLFiberBundleNode",
-    "vtkMRMLModelNode",
-    "vtkMRMLMarkupsFiducialNode",
-    "vtkMRMLMarkupsCurveNode",
-    "vtkMRMLMarkupsLineNode",
-]
-
-SUPPORTED_FILE_KINDS = {
-    "scalar_volume",
-    "diffusion_volume",
-    "labelmap",
-    "segmentation",
-    "fiber_bundle",
-    "model",
-    "markups",
-    "scene",
-}
-
-KIND_LABELS = {
-    "scalar_volume": "Volume",
-    "diffusion_volume": "DWI",
-    "labelmap": "Label Map",
-    "segmentation": "Segmentation",
-    "fiber_bundle": "Fiber Bundle",
-    "model": "3D Model",
-    "markups": "Markups",
-    "scene": "Scene",
-    "folder": "Folder",
-    "file": "File",
-}
-
-MAX_TREE_DEPTH = 5
-MAX_TREE_ITEMS_PER_DIR = 150
 CHAT_MINIMUM_HEIGHT = 300
 CHAT_DEFAULT_HEIGHT = 600
+APPROVAL_MODE_LABELS = (
+    ("auto", "Auto review", "自动审批"),
+    ("manual", "Manual approval", "逐次审批"),
+    ("never", "No approval", "无需审批"),
+)
 MODULE_HELP_TEXT = (
-    "A guided Slicer front-end for dMRI-Agent. Browse data, load files into the scene, "
-    "review approvals, and run protocol-driven diffusion MRI workflows."
+    "Ask SlicerAgent to inspect Slicer views, run processing tools or edit a reversible segmentation draft. "
+    "Visual sharing is requested when needed. Research use only."
 )
 MODULE_ACKNOWLEDGEMENT_TEXT = (
     "Developed by Fan’s Lab. "
-    "Main contributors: Wei Zhang, Chengjin Li, and Guanlin Huang."
+    "Main contributors include Wei Zhang, Chengjin Li, and Guanlin Huang."
 )
 
 class DMRIAgentSlicer(ScriptedLoadableModule):
     def __init__(self, parent):
         super().__init__(parent)
-        self.parent.title = "dMRI-Agent"
-        self.parent.categories = ["Diffusion MRI"]
+        self.parent.title = "SlicerAgent"
+        self.parent.categories = [""]  # Top level of Slicer’s Modules menu.
         self.parent.dependencies = []
         self.parent.contributors = ["Fan’s Lab", "Wei Zhang", "Chengjin Li", "Guanlin Huang"]
         self.parent.helpText = MODULE_HELP_TEXT
@@ -147,46 +106,78 @@ class ChatWheelFilter(qt.QObject):
         return True
 
 
-class ChatResizeFilter(qt.QObject):
-    """Resize Chat independently of the collapsed Files section's fixed height."""
+class PathDropFilter(qt.QObject):
+    """Handle local file URLs before the text editors or Slicer's data importer."""
 
-    def __init__(self, chat, resize):
+    def __init__(self, editor, targets):
         super().__init__()
-        self.chat = chat
-        self.resize = resize
-        self._start_y = None
-        self._start_height = 0
+        self.editor = editor
+        self.targets = [(w, w.acceptDrops) for w in targets]
+        for widget, _ in self.targets:
+            widget.setAcceptDrops(True)
+            widget.installEventFilter(self)
 
-    def eventFilter(self, handle, event):
+    def detach(self):
+        for widget, previous in self.targets:
+            try:
+                widget.removeEventFilter(self)
+                widget.setAcceptDrops(previous)
+            except RuntimeError:
+                pass
+        self.targets = []
+
+    def eventFilter(self, watched, event):
         kind = event.type()
-        if kind == qt.QEvent.MouseButtonPress and event.button() == qt.Qt.LeftButton:
-            self._start_y = event.globalPos().y()
-            self._start_height = int(self.chat.height)
-            handle.setFocus()
-            handle.grabMouse()
-        elif kind == qt.QEvent.MouseMove and self._start_y is not None:
-            self.resize(self._start_height + event.globalPos().y() - self._start_y)
-        elif kind == qt.QEvent.MouseButtonRelease and self._start_y is not None:
-            self.resize(self._start_height + event.globalPos().y() - self._start_y)
-            self._start_y = None
-            handle.releaseMouse()
-        elif kind == qt.QEvent.UngrabMouse:
-            self._start_y = None
+        if kind not in (qt.QEvent.DragEnter, qt.QEvent.DragMove, qt.QEvent.Drop):
             return False
-        elif kind == qt.QEvent.KeyPress and event.key() in (qt.Qt.Key_Up, qt.Qt.Key_Down):
-            self.resize(int(self.chat.height) + (20 if event.key() == qt.Qt.Key_Down else -20))
-        else:
+        mime = event.mimeData()
+        if not mime or not mime.hasUrls():
             return False
+        paths = []
+        for url in mime.urls():
+            if not url.isLocalFile():
+                continue
+            path = url.toLocalFile()
+            if path and os.path.isabs(path):
+                paths.append(qt.QDir.toNativeSeparators(path))
+        if not paths or not (event.possibleActions() & qt.Qt.CopyAction):
+            event.ignore()
+            return True
+        event.setDropAction(qt.Qt.CopyAction)
         event.accept()
+        if kind == qt.QEvent.Drop:
+            self.insert_paths(paths)
         return True
+
+    def insert_paths(self, paths):
+        # QTextCursor offsets use UTF-16. Preserve existing text, including a
+        # selection, and keep one drop as one undoable edit in the composer.
+        edit = self.editor
+        cursor = edit.textCursor()
+        cursor.setPosition(cursor.selectionEnd())
+        text = edit.toPlainText().encode("utf-16-le")
+        offset = 2 * cursor.position()
+        before = text[:offset].decode("utf-16-le")
+        after = text[offset:].decode("utf-16-le")
+
+        def quote(path):
+            if any(c in path for c in '"\r\n\t'):
+                return json.dumps(path, ensure_ascii=False)
+            return f'"{path}"' if any(c.isspace() for c in path) else path
+
+        sep = "\n" if len(paths) > 1 else " "
+        prefix = sep if before and not before[-1].isspace() else ""
+        suffix = sep if after and not after[0].isspace() else ""
+        cursor.insertText(prefix + sep.join(quote(path) for path in paths) + suffix)
+        edit.setTextCursor(cursor)
+        edit.setFocus()
+        edit.ensureCursorVisible()
 
 
 class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
     def setup(self):
         super().setup()
         self.logic = DMRIAgentSlicerLogic()
-        self.asset_registry = SceneAssetRegistry()
-        self.recent_outputs: dict[str, dict[str, Any]] = {}
         self._pending_events = queue.Queue()
         self._session_generation = 0
         self._event_timer = qt.QTimer()
@@ -194,9 +185,13 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._event_timer.connect("timeout()", self._drain_pending_events)
         self._event_timer.start()
         self.pending_approval: Optional[dict[str, str]] = None
+        self._approval_mode = "auto"
+        self._approval_mode_error = ""
         self._resolved_question_ids: set[str] = set()
         self.transcript_entries: list[dict[str, Any]] = []
         self._tool_activity_by_call: dict[str, int] = {}
+        self._tool_reviews: dict[str, dict[str, str]] = {}
+        self._latest_tool_review: Optional[dict[str, str]] = None
         self._reasoning_activity_index: Optional[int] = None
         self._tool_activity_labels: dict[str, str] = {}
         self._expanded_entries: set[int | str] = set()
@@ -207,7 +202,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._chat_fit_timer = qt.QTimer()
         self._chat_fit_timer.setSingleShot(True)
         self._chat_fit_timer.setInterval(0)
-        self._chat_fit_timer.connect("timeout()", self._fit_initial_chat_height)
+        self._chat_fit_timer.connect("timeout()", self._fit_chat_height)
         self._transcript_scroll_pending = False
         self._transcript_follow_tail = True
         self._transcript_render_revision = 0
@@ -223,29 +218,28 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._awaiting_response = False
         self._cancel_pending = False
         self._chat_requested_height = CHAT_DEFAULT_HEIGHT
-        self._chat_height_dragged = False
         self._apply_styles()
 
-        self.hero_card = self._build_hero()
         self.chat_launcher_card = self._build_chat_launcher_card()
         self.connection_card = self._build_connection_card()
         self.session_controls = self._build_session_controls()
         self.chat_card = self._build_chat_card()
+        self.cases_panel = CasesPanel(self)
+        self._translate_controls()
         self._chat_wheel_filter = ChatWheelFilter(
             self.transcript, self._transcript_render_timer.start, self._chat_fit_timer.start,
         )
         for widget in (self.transcript, self.transcript.viewport()):
             widget.installEventFilter(self._chat_wheel_filter)
-        self.workspace_card = self._build_workspace_card()
-        self.help_card = self._build_help_card()
-        self.chat_resize_handle = self._build_chat_resize_handle()
+        self._path_drop_filter = PathDropFilter(self.prompt_edit, (
+            self.parent, self.chat_card, self.transcript, self.transcript.viewport(),
+            self.prompt_edit, self.prompt_edit.viewport(),
+        ))
         slicer.app.connect("aboutToQuit()", self._remove_chat_event_filters)
 
         self.layout.addWidget(self.session_controls, 0)
         self.layout.addWidget(self.chat_card, 0)
-        self.layout.addWidget(self.chat_resize_handle, 0)
-        self.layout.addWidget(self.workspace_card, 0)
-        self.layout.addWidget(self.help_card, 0)
+        self.layout.addWidget(self.cases_panel.widget, 0)
         self.layout.addStretch(1)
         self.layout.setSpacing(6)
         self.layout.setSizeConstraint(qt.QLayout.SetMinimumSize)
@@ -267,26 +261,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.open_chat_button.connect("clicked(bool)", self.show_chat_window)
         self.approve_button.connect("clicked(bool)", partial(self.on_approval, True))
         self.reject_button.connect("clicked(bool)", partial(self.on_approval, False))
-        self.auto_approve_box.connect("toggled(bool)", self._sync_auto_approve_from_toolbar)
+        self.approval_mode_combo.connect("currentIndexChanged(int)", self._sync_approval_mode_from_toolbar)
 
-        self.workspace_root_combo.connect("currentIndexChanged(int)", self.refresh_workspace_tree)
-        self.choose_workspace_button.connect("clicked(bool)", self.on_choose_workspace)
-        self.refresh_tree_button.connect("clicked(bool)", self.refresh_workspace_tree)
-        self.workspace_search_edit.connect("textChanged(QString)", self._apply_workspace_filters)
-        self.workspace_tree.connect(
-            "itemSelectionChanged()", self.on_workspace_selection_changed
-        )
-        self.workspace_tree.connect(
-            "itemDoubleClicked(QTreeWidgetItem*,int)", self.on_workspace_item_activated
-        )
-        self.load_file_button.connect("clicked(bool)", self.on_load_selected_file)
-        self.insert_file_context_button.connect(
-            "clicked(bool)", self.on_insert_selected_file_into_prompt
-        )
-
-        self.refresh_workspace_roots()
-        self.refresh_workspace_tree()
-        self.sync_scene_assets()
         self._set_connection_state(False)
         self._set_session_status("No active session", "#F2F4F7", "#344054", "#D0D5DD")
         self._set_stream_status("Idle", "#FEF3C7", "#92400E", "#FCD34D")
@@ -294,7 +270,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._set_approval_ui("No pending approval.", enabled=False)
         self.render_transcript()
         qt.QTimer.singleShot(150, self._refresh_runtime_status)
-        qt.QTimer.singleShot(0, self._fit_initial_chat_height)
+        qt.QTimer.singleShot(0, self._fit_chat_height)
 
     def enter(self):
         if getattr(self, "_module_panel_state", None) is not None:
@@ -310,7 +286,16 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         compact_title = qt.QWidget(dock)
         compact_title.setObjectName("DMRIAgentCompactTitle")
         compact_title.setFixedHeight(0)
-        self._module_panel_state = (dock, panel, title, panel.helpAndAcknowledgmentVisible, compact_title)
+        # Data Probe is shared by all modules. Record explicit visibility even
+        # when the entire dock is temporarily hidden or floating.
+        probes = slicer.util.findChildren(dock, name="DataProbeCollapsibleWidget")
+        probe = probes[0] if probes else None
+        self._module_panel_state = (
+            dock, panel, title, panel.helpAndAcknowledgmentVisible, compact_title,
+            probe, probe is not None and not probe.isHidden(),
+        )
+        if probe is not None:
+            probe.hide()
         dock.setTitleBarWidget(compact_title)
         panel.helpAndAcknowledgmentVisible = False
         self._chat_fit_timer.start()
@@ -323,11 +308,13 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._module_panel_state = None
         if state is None:
             return
-        dock, panel, title, help_visible, compact_title = state
+        dock, panel, title, help_visible, compact_title, probe, show_probe = state
         try:
             dock.setTitleBarWidget(title)
             panel.helpAndAcknowledgmentVisible = help_visible
             compact_title.deleteLater()
+            if probe is not None:
+                probe.setVisible(show_probe)
         except RuntimeError:
             pass  # The main window may already be gone during application shutdown.
 
@@ -364,13 +351,10 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             except RuntimeError:
                 pass  # The owning Qt widget may already have been deleted.
             self._chat_wheel_filter = None
-        resize_filter = getattr(self, "_chat_resize_filter", None)
-        if resize_filter is not None:
-            try:
-                self.chat_resize_handle.removeEventFilter(resize_filter)
-            except RuntimeError:
-                pass
-            self._chat_resize_filter = None
+        drop_filter = getattr(self, "_path_drop_filter", None)
+        if drop_filter is not None:
+            drop_filter.detach()
+            self._path_drop_filter = None
 
     def _apply_styles(self):
         self.parent.setStyleSheet("""
@@ -385,17 +369,13 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
               background:transparent; color:#CBD5E1; border:1px solid #475569;
             }
             QPushButton#secondaryButton:hover { background:#243044; }
-            QLineEdit, QPlainTextEdit, QTextBrowser, QTreeWidget {
+            QLineEdit, QPlainTextEdit, QTextBrowser {
               border:1px solid #CBD5E1; border-radius:6px;
               background:#FFFFFF; color:#1E293B; padding:6px;
             }
             QLabel#HeroTitle { font-size:20px; font-weight:600; }
             QLabel#HeroSubtitle, QLabel#MutedLabel { color:#94A3B8; font-size:12px; }
             QLabel#StatusBadge { border-radius:4px; padding:4px 6px; }
-            QFrame#ChatHeightHandle {
-              background:#475569; margin:3px 24px; border-radius:1px;
-            }
-            QFrame#ChatHeightHandle:hover { background:#60A5FA; }
             QFrame#ChatCardFrame {
               background:#111827; border:none; border-radius:8px;
             }
@@ -442,6 +422,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             QPlainTextEdit#ChatPromptEdit QScrollBar::handle:vertical {
               background:#475569; min-height:24px; border-radius:3px;
             }
+            QTextBrowser#ChatTranscriptView QScrollBar::handle:vertical:disabled { background:transparent; }
             QTextBrowser#ChatTranscriptView QScrollBar::add-line:vertical,
             QTextBrowser#ChatTranscriptView QScrollBar::sub-line:vertical,
             QPlainTextEdit#ChatPromptEdit QScrollBar::add-line:vertical,
@@ -450,37 +431,9 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             QTextBrowser#ChatTranscriptView QScrollBar::sub-page:vertical,
             QPlainTextEdit#ChatPromptEdit QScrollBar::add-page:vertical,
             QPlainTextEdit#ChatPromptEdit QScrollBar::sub-page:vertical { background:transparent; }
-            QWidget#WorkspaceCard QPushButton {
-              background:#243044; color:#E2E8F0; border:1px solid #475569;
-            }
-            QWidget#WorkspaceCard QPushButton:hover { background:#203D56; border-color:#60A5FA; }
-            QWidget#WorkspaceCard QLineEdit, QWidget#WorkspaceCard QComboBox,
-            QWidget#WorkspaceCard QTreeWidget, QWidget#WorkspaceCard QTextBrowser {
-              background:#182233; color:#CBD5E1; border:1px solid #334155;
-              border-radius:5px; padding:5px;
-            }
-            QWidget#WorkspaceCard QToolButton { color:#CBD5E1; border:none; background:transparent; }
-            QWidget#WorkspaceCard QTreeWidget::item { padding:3px 0; }
-            QWidget#WorkspaceCard QHeaderView::section {
-              background:#243044; color:#CBD5E1; border:none; padding:5px;
-            }
-            QComboBox#ModelProfileCombo::drop-down:disabled,
-            QComboBox#WorkspaceRootCombo::drop-down:disabled { border:none; width:0px; }
-            QComboBox#ModelProfileCombo::down-arrow:disabled,
-            QComboBox#WorkspaceRootCombo::down-arrow:disabled { image:none; width:0px; height:0px; }
+            QComboBox#ModelProfileCombo::drop-down:disabled { border:none; width:0px; }
+            QComboBox#ModelProfileCombo::down-arrow:disabled { image:none; width:0px; height:0px; }
         """)
-
-    def _build_hero(self):
-        frame = qt.QFrame()
-        layout = qt.QVBoxLayout(frame)
-        title = qt.QLabel("dMRI-Agent")
-        title.setObjectName("HeroTitle")
-        subtitle = qt.QLabel("Files, scene, chat.")
-        subtitle.setWordWrap(True)
-        subtitle.setObjectName("HeroSubtitle")
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
-        return frame
 
     def _build_session_controls(self):
         frame = qt.QFrame()
@@ -491,14 +444,14 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             QFrame#SessionControlsFrame QCheckBox::indicator { width:13px; height:13px;
               border:1px solid #64748B; border-radius:3px; background:#0F172A; }
             QFrame#SessionControlsFrame QCheckBox::indicator:checked { background:#0284C7; border-color:#38BDF8; }
-            QComboBox#ModelProfileCombo { background:#0F172A; color:#E2E8F0; border:1px solid #475569;
+            QComboBox#ModelProfileCombo, QComboBox#ApprovalModeCombo { background:#0F172A; color:#E2E8F0; border:1px solid #475569;
               border-radius:5px; padding:4px 6px; }
         """)
         layout = qt.QVBoxLayout(frame)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(8)
         self.model_controls_layout = qt.QHBoxLayout()
-        self.model_controls_layout.setSpacing(8)
+        self.model_controls_layout.setSpacing(4)
         self.llm_mode_combo = qt.QComboBox()
         self.llm_mode_combo.setObjectName("ModelProfileCombo")
         self.llm_mode_combo.setAccessibleName("Model")
@@ -507,22 +460,90 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         )
         self.llm_mode_combo.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
         self.llm_mode_combo.setSizeAdjustPolicy(qt.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.llm_mode_combo.setMinimumContentsLength(8)
+        self.llm_mode_combo.setMinimumContentsLength(4)
         self.model_controls_layout.addWidget(self.llm_mode_combo, 1)
         layout.addLayout(self.model_controls_layout)
         saved = str(slicer.app.userSettings().value("DMRIAgent/WorkMode", "single") or "single")
         self._work_mode = saved if saved in {"single", "multi"} else "single"
         settings = slicer.app.userSettings()
         self._vision_enabled = str(settings.value("DMRIAgent/VisionEnabled", True)).lower() not in {"0", "false", "off"}
+        prefs = os.environ.get("SLICER_AGENT_PREFS")
+        self._language_settings = qt.QSettings(prefs, qt.QSettings.IniFormat) if prefs else settings
+        language = str(self._language_settings.value("SlicerAgent/ResponseLanguage", "auto"))
+        self._response_language = language if language in ("zh-CN", "en") else "auto"
         try:
             self._context_budget_tokens = int(settings.value("DMRIAgent/ContextBudgetTokens", 0))
         except (TypeError, ValueError):
             self._context_budget_tokens = 0
         if self._context_budget_tokens != 0 and not 32768 <= self._context_budget_tokens <= 2097152:
             self._context_budget_tokens = 0
-        self.auto_approve_box.setToolTip("Automatically approve future operations in this chat.")
-        self.model_controls_layout.addWidget(self.auto_approve_box)
+        self.model_controls_layout.addWidget(self.approval_mode_combo)
+        self.undo_draft_button = qt.QToolButton()
+        self.undo_draft_button.setObjectName("UndoDraftButton")
+        self.undo_draft_button.setFixedSize(28, 28)
+        self.undo_draft_button.setIconSize(qt.QSize(20, 20))
+        self.undo_draft_button.setIcon(self._create_undo_icon())
+        self.undo_draft_button.setCursor(qt.Qt.PointingHandCursor)
+        self.undo_draft_button.setStyleSheet(
+            "QToolButton { background:transparent; border:none; border-radius:5px; }"
+            "QToolButton:enabled:hover { background:#24334A; }"
+        )
+        self.undo_draft_button.connect("clicked(bool)", self._undo_draft)
+        self.model_controls_layout.addWidget(self.undo_draft_button)
         return frame
+
+    def _language_changed(self, index):
+        if index < 0 or self._awaiting_response or self.pending_approval or self._cancel_pending:
+            return
+        self._response_language = str(self.settings_language_combo.itemData(index))
+        self._language_settings.setValue("SlicerAgent/ResponseLanguage", self._response_language)
+        self._language_settings.sync()
+        self._translate_controls()
+        self._translate_settings()
+        if not self.transcript_entries:
+            self.render_transcript()
+
+    def _translate_controls(self):
+        zh = self._response_language == "zh-CN"
+        self.cases_panel.translate(zh)
+        self.undo_draft_button.setAccessibleName("撤销草稿" if zh else "Undo draft")
+        self.undo_draft_button.setToolTip(
+            "本地撤销上一次分割草稿编辑，无需调用模型。" if zh else
+            "Undo the latest SlicerAgent mask edit locally, without a model request."
+        )
+        blocked = self.approval_mode_combo.blockSignals(True)
+        for mode, english, chinese in APPROVAL_MODE_LABELS:
+            self.approval_mode_combo.setItemText(self.approval_mode_combo.findData(mode), chinese if zh else english)
+        self.approval_mode_combo.blockSignals(blocked)
+        metrics = self.approval_mode_combo.fontMetrics()
+        text_width = max(metrics.horizontalAdvance(cn if zh else en) for _, en, cn in APPROVAL_MODE_LABELS)
+        self.approval_mode_combo.setFixedWidth(text_width + 34)
+        self.approval_mode_combo.setToolTip(
+            "自动审批按风险评审，必要时转人工或拒绝。逐次审批逐次确认需批准的操作。无需审批直接执行。切换只影响后续请求。" if zh else
+            "Auto review evaluates risk and can ask you or decline an operation. Manual approval asks for each operation requiring approval. "
+            "No approval runs operations without requesting approval. Changes apply to future requests only."
+        )
+        self._set_prompt_hint()
+        self.approve_button.setText("允许本次操作" if zh else "Allow this operation")
+        self.reject_button.setText("拒绝" if zh else "Decline")
+        self.approval_note.setText("允许仅对本次操作生效。上方审批模式适用于后续请求。" if zh else
+                                   "Allow applies only to this operation. The approval mode controls future requests.")
+
+    def _set_prompt_hint(self):
+        hint = "询问或描述要在 Slicer 中执行的任务…" if self._response_language == "zh-CN" else "Ask SlicerAgent or describe a Slicer task…"
+        self.prompt_edit.setPlaceholderText(hint)
+
+    def _visual_tools_available(self):
+        selected = str(self.llm_mode_combo.itemData(self.llm_mode_combo.currentIndex) or "")
+        profile = getattr(self, "_model_profiles", {}).get(selected, {})
+        return self._vision_enabled and profile.get("image_input") is not False
+
+    def _undo_draft(self, *_args):
+        try:
+            receipt = self.logic.scene_server.undo_draft()
+            self.add_entry("INFO", f"Draft restored · {receipt['draft_voxels']:,} voxels")
+        except (RuntimeError, ValueError) as exc:
+            slicer.util.warningDisplay(str(exc))
 
     def _on_work_mode_selected(self, mode):
         busy = self._awaiting_response or self.pending_approval is not None or self._cancel_pending
@@ -537,8 +558,14 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
 
     def _on_vision_selected(self, enabled):
         busy = self._awaiting_response or self.pending_approval is not None or self._cancel_pending
-        if not busy:
+        if not busy or not enabled:
             self._vision_enabled = bool(enabled)
+            if not enabled:
+                try:
+                    self.logic.revoke_view_sharing()
+                except ServiceError as exc:
+                    self._report_view_revocation_error(exc)
+            self._update_composer_action()
             slicer.app.userSettings().setValue("DMRIAgent/VisionEnabled", self._vision_enabled)
         box = getattr(self, "settings_vision_box", None)
         if box is not None:
@@ -557,23 +584,6 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             combo.setCurrentIndex(combo.findData(self._context_budget_tokens))
             combo.blockSignals(blocked)
 
-    def _build_chat_resize_handle(self):
-        handle = qt.QFrame()
-        handle.setObjectName("ChatHeightHandle")
-        handle.setFixedHeight(8)
-        handle.setCursor(qt.Qt.SizeVerCursor)
-        handle.setFocusPolicy(qt.Qt.StrongFocus)
-        handle.setAccessibleName("Resize Chat height")
-        handle.setToolTip("Drag up/down to resize Chat, or focus here and use the arrow keys")
-        self._chat_resize_filter = ChatResizeFilter(self.chat_card, self._set_chat_height)
-        handle.installEventFilter(self._chat_resize_filter)
-        return handle
-
-    def _set_chat_height(self, height, user=True):
-        self._chat_requested_height = max(CHAT_MINIMUM_HEIGHT, int(height))
-        self._chat_height_dragged = self._chat_height_dragged or user
-        self._apply_chat_height()
-
     def _apply_chat_height(self):
         layout = self.chat_card.layout()
         layout.invalidate()
@@ -584,9 +594,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.layout.invalidate()
         self.layout.activate()
 
-    def _fit_initial_chat_height(self):
-        if self._chat_height_dragged:
-            return
+    def _fit_chat_height(self):
         parent = self.chat_card.parentWidget()
         while parent is not None:
             if isinstance(parent, qt.QScrollArea):
@@ -597,15 +605,11 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
                         wheel_filter.fit_viewport.removeEventFilter(wheel_filter)
                     wheel_filter.fit_viewport = viewport
                     viewport.installEventFilter(wheel_filter)
-                if self.workspace_card.collapsed:
-                    self._files_header_height = int(self.workspace_card.height)
-                if self.help_card.collapsed:
-                    self._help_header_height = int(self.help_card.height)
                 top = self.chat_card.mapTo(viewport, qt.QPoint(0, 0)).y() + parent.verticalScrollBar().value
-                available = (int(viewport.height) - max(0, top)
-                             - getattr(self, "_files_header_height", 28)
-                             - getattr(self, "_help_header_height", 28) - 38)
-                self._set_chat_height(available, user=False)
+                cases_height = self.cases_panel.widget.sizeHint.height() + self.layout.spacing
+                self._chat_requested_height = (int(viewport.height) - max(0, top)
+                                               - self.layout.contentsMargins().bottom() - cases_height)
+                self._apply_chat_height()
                 return
             parent = parent.parentWidget()
 
@@ -627,12 +631,12 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
     def _build_chat_card(self):
         box = qt.QFrame()
         box.setObjectName("ChatCardFrame")
-        box.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
+        # Keep approval and transcript hints from resizing the source views.
+        box.setSizePolicy(qt.QSizePolicy.Ignored, qt.QSizePolicy.Fixed)
+        box.setMinimumWidth(300)
         box.setFixedHeight(CHAT_DEFAULT_HEIGHT)
         layout = qt.QVBoxLayout(box)
-        # _apply_chat_height owns the frame's bounds. SetMinimumSize would
-        # overwrite its minimum during a later label/layout update and snap it
-        # back to the content hint after the drag finishes.
+        # The viewport sets the height. Long approvals may temporarily need more.
         layout.setSizeConstraint(qt.QLayout.SetNoConstraint)
         layout.setContentsMargins(10, 8, 10, 10)
         layout.setSpacing(8)
@@ -667,7 +671,15 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.reconnect_button = qt.QPushButton("Reconnect")
         self.stop_button.setObjectName("secondaryButton")
         self.reconnect_button.setObjectName("secondaryButton")
-        self.auto_approve_box = qt.QCheckBox("Auto approve")
+        self.approval_mode_combo = qt.QComboBox()
+        self.approval_mode_combo.setObjectName("ApprovalModeCombo")
+        self.approval_mode_combo.setAccessibleName("Approval mode / 审批模式")
+        self.approval_mode_combo.setSizeAdjustPolicy(qt.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.approval_mode_combo.setMinimumContentsLength(4)
+        self.approval_mode_combo.setSizePolicy(qt.QSizePolicy.Preferred, qt.QSizePolicy.Fixed)
+        for mode, english, _chinese in APPROVAL_MODE_LABELS:
+            self.approval_mode_combo.addItem(english, mode)
+        self.approval_mode_combo.setCurrentIndex(self.approval_mode_combo.findData(self._approval_mode))
         self.stop_button.setEnabled(False)
         self.reconnect_button.setEnabled(False)
         layout.addWidget(self.start_button, 0, 0)
@@ -705,98 +717,6 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         except Exception:
             pass
 
-    def _build_help_card(self):
-        box = ctk.ctkCollapsibleButton()
-        box.setText("Help && Acknowledgement")
-        box.setObjectName("AgentHelpCard")
-        layout = qt.QVBoxLayout(box)
-        layout.setContentsMargins(10, 18, 10, 10)
-        for text in (MODULE_HELP_TEXT, MODULE_ACKNOWLEDGEMENT_TEXT):
-            label = qt.QLabel(text)
-            label.setWordWrap(True)
-            label.setTextInteractionFlags(qt.Qt.TextSelectableByMouse)
-            layout.addWidget(label)
-        box.collapsed = True
-        return box
-
-    def _build_workspace_card(self):
-        box = ctk.ctkCollapsibleButton()
-        box.setText("Files")
-        box.setObjectName("WorkspaceCard")
-        layout = qt.QGridLayout(box)
-        layout.setContentsMargins(10, 18, 10, 10)
-        layout.setHorizontalSpacing(6)
-        layout.setVerticalSpacing(8)
-
-        self.workspace_root_combo = qt.QComboBox()
-        self.workspace_root_combo.setObjectName("WorkspaceRootCombo")
-        self.workspace_root_combo.setToolTip("Use Folder… to change the workspace folder.")
-        self.workspace_root_combo.setAccessibleName("Workspace folder")
-        self.workspace_root_combo.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
-        self.workspace_root_combo.setSizeAdjustPolicy(qt.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.workspace_root_combo.setMinimumContentsLength(8)
-        self.choose_workspace_button = qt.QPushButton("Folder…")
-        self.choose_workspace_button.setObjectName("secondaryButton")
-        self.choose_workspace_button.setToolTip(
-            "Change the workspace used by Files and Settings. Changing it starts a new chat and keeps the scene and draft."
-        )
-        self.refresh_tree_button = qt.QPushButton("Refresh")
-        self.refresh_tree_button.setObjectName("secondaryButton")
-        root_row = qt.QHBoxLayout()
-        root_row.setSpacing(6)
-        root_row.addWidget(self.workspace_root_combo, 1)
-        root_row.addWidget(self.choose_workspace_button)
-        layout.addLayout(root_row, 0, 0, 1, 3)
-        layout.addWidget(self.refresh_tree_button, 0, 3)
-
-        self.workspace_search_edit = qt.QLineEdit()
-        self.workspace_search_edit.setPlaceholderText(
-            "Filter files"
-        )
-        self.workspace_search_edit.setAccessibleName("Filter files")
-        layout.addWidget(self.workspace_search_edit, 1, 0, 1, 4)
-
-        self.workspace_summary_label = qt.QLabel()
-        self.workspace_summary_label.setWordWrap(True)
-        self.workspace_summary_label.setObjectName("MutedLabel")
-        layout.addWidget(self.workspace_summary_label, 2, 0, 1, 4)
-
-        self.workspace_tree = qt.QTreeWidget()
-        self.workspace_tree.setColumnCount(5)
-        self.workspace_tree.setHeaderLabels(["Name", "Type", "Subject", "Space", "Status"])
-        self.workspace_tree.setMinimumHeight(220)
-        self.workspace_tree.header().setStretchLastSection(False)
-        self.workspace_tree.header().setSectionResizeMode(0, qt.QHeaderView.Interactive)
-        self.workspace_tree.setColumnWidth(0, 180)
-        for column in (1, 2, 3, 4):
-            self.workspace_tree.header().setSectionResizeMode(
-                column, qt.QHeaderView.ResizeToContents
-            )
-        layout.addWidget(self.workspace_tree, 3, 0, 1, 4)
-
-        self.file_metadata = qt.QTextBrowser()
-        self.file_metadata.setMaximumHeight(140)
-        self.file_details_button = qt.QToolButton()
-        self.file_details_button.setText("Selected file details")
-        self.file_details_button.setCheckable(True)
-        self.file_details_button.setChecked(False)
-        self.file_details_button.setArrowType(qt.Qt.RightArrow)
-        self.file_details_button.setToolButtonStyle(qt.Qt.ToolButtonTextBesideIcon)
-        self.file_details_button.connect("toggled(bool)", self._toggle_file_details)
-        layout.addWidget(self.file_details_button, 4, 0, 1, 4)
-        layout.addWidget(self.file_metadata, 5, 0, 1, 4)
-        self.file_metadata.setVisible(False)
-
-        file_button_row = qt.QHBoxLayout()
-        self.load_file_button = qt.QPushButton("Load")
-        self.insert_file_context_button = qt.QPushButton("Use in chat")
-        self.insert_file_context_button.setObjectName("secondaryButton")
-        file_button_row.addWidget(self.load_file_button)
-        file_button_row.addWidget(self.insert_file_context_button)
-        layout.addLayout(file_button_row, 6, 0, 1, 4)
-        box.collapsed = True
-        return box
-
     def _build_conversation_card(self):
         box = qt.QFrame()
         box.setObjectName("ChatTranscriptFrame")
@@ -805,6 +725,11 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.transcript = qt.QTextBrowser()
         self.transcript.setObjectName("ChatTranscriptView")
+        # The transcript can close before Qt delivers a deferred final scroll.
+        self._reply_anchor = ""
+        self._reply_scroll_timer = qt.QTimer(self.transcript)
+        self._reply_scroll_timer.setSingleShot(True)
+        self._reply_scroll_timer.connect("timeout()", lambda: self.transcript.scrollToAnchor(self._reply_anchor))
         # Reserve the thin scrollbar so replacing HTML cannot change the text
         # width twice while Qt hides and restores an automatic scrollbar.
         self.transcript.setVerticalScrollBarPolicy(qt.Qt.ScrollBarAlwaysOn)
@@ -837,16 +762,26 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         box = qt.QFrame()
         box.setObjectName("ChatActivityFrame")
         box.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
-        layout = qt.QHBoxLayout(box)
+        layout = qt.QVBoxLayout(box)
         layout.setContentsMargins(4, 0, 4, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(3)
+        status_row = qt.QHBoxLayout()
+        status_row.setSpacing(8)
         self.activity_live_label = qt.QLabel("●")
         self.activity_live_label.setObjectName("ChatActivityLive")
         self.activity_text_label = qt.QLabel("Ready")
         self.activity_text_label.setObjectName("ChatActivityText")
         self.activity_text_label.setWordWrap(True)
-        layout.addWidget(self.activity_live_label, 0)
-        layout.addWidget(self.activity_text_label, 1)
+        status_row.addWidget(self.activity_live_label, 0)
+        status_row.addWidget(self.activity_text_label, 1)
+        layout.addLayout(status_row)
+        self.approval_review_notice = qt.QLabel()
+        self.approval_review_notice.setObjectName("ApprovalReviewNotice")
+        self.approval_review_notice.setTextFormat(qt.Qt.PlainText)
+        self.approval_review_notice.setWordWrap(True)
+        self.approval_review_notice.setSizePolicy(qt.QSizePolicy.Ignored, qt.QSizePolicy.Preferred)
+        self.approval_review_notice.hide()
+        layout.addWidget(self.approval_review_notice)
         return box
 
     def _build_approval_card(self):
@@ -861,6 +796,21 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.approval_label.setObjectName("ApprovalBanner")
         self.approval_label.setWordWrap(True)
         layout.addWidget(self.approval_label)
+        self.approval_review_label = qt.QLabel()
+        self.approval_review_label.setObjectName("ApprovalReviewReason")
+        self.approval_review_label.setTextFormat(qt.Qt.PlainText)
+        self.approval_review_label.setWordWrap(True)
+        self.approval_review_label.setSizePolicy(qt.QSizePolicy.Ignored, qt.QSizePolicy.Preferred)
+        self.approval_review_label.setStyleSheet("color:#FDE68A;font-size:12px;")
+        self.approval_review_label.hide()
+        layout.addWidget(self.approval_review_label)
+        self.target_preview = qt.QLabel()
+        self.target_preview.setAlignment(qt.Qt.AlignCenter)
+        # Do not let a target thumbnail widen the module dock and invalidate
+        # the slice coordinates it is asking the user to approve.
+        self.target_preview.setSizePolicy(qt.QSizePolicy.Ignored, qt.QSizePolicy.Fixed)
+        self.target_preview.hide()
+        layout.addWidget(self.target_preview)
         self.approval_summary_label = qt.QTextBrowser()
         self.approval_summary_label.setObjectName("ApprovalSummary")
         self.approval_summary_label.setMinimumHeight(200)
@@ -881,7 +831,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.approval_details_edit.setFixedHeight(180)
         self.approval_details_edit.setVisible(False)
         layout.addWidget(self.approval_details_edit)
-        note = qt.QLabel("Allow applies only to this operation. Auto approve above controls future requests.")
+        note = self.approval_note = qt.QLabel("Allow applies only to this operation. The approval mode controls future requests.")
         note.setWordWrap(True)
         layout.addWidget(note)
         buttons = qt.QHBoxLayout()
@@ -918,7 +868,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.prompt_edit.connect("textChanged()", self._resize_prompt)
         self.prompt_edit.document().documentLayout().connect("documentSizeChanged(QSizeF)", self._resize_prompt)
         self.prompt_edit.setPlaceholderText(
-            "Ask dMRI-Agent"
+            "Ask SlicerAgent"
         )
         shell_layout.addWidget(self.prompt_edit, 1)
         self.send_button = qt.QPushButton("")
@@ -972,6 +922,32 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         painter.end()
         return qt.QIcon(pixmap)
 
+    def _create_undo_icon(self):
+        icon = qt.QIcon()
+        for mode, color in ((qt.QIcon.Normal, "#CBD5E1"), (qt.QIcon.Disabled, "#70829A")):
+            pixmap = qt.QPixmap(40, 40)
+            pixmap.setDevicePixelRatio(2.0)
+            pixmap.fill(qt.Qt.transparent)
+            painter = qt.QPainter(pixmap)
+            painter.setRenderHint(qt.QPainter.Antialiasing, True)
+            pen = qt.QPen(qt.QColor(color))
+            pen.setWidthF(1.7)
+            pen.setCapStyle(qt.Qt.RoundCap)
+            pen.setJoinStyle(qt.Qt.RoundJoin)
+            painter.setPen(pen)
+            path = qt.QPainterPath()
+            path.moveTo(7, 3)
+            path.lineTo(3, 7)
+            path.lineTo(7, 11)
+            path.moveTo(3, 7)
+            path.lineTo(11.5, 7)
+            path.cubicTo(18.5, 7, 18.5, 16, 11.5, 16)
+            path.lineTo(8, 16)
+            painter.drawPath(path)
+            painter.end()
+            icon.addPixmap(pixmap, mode)
+        return icon
+
     def _create_settings_icon(self):
         pixmap = qt.QPixmap(48, 48)
         pixmap.setDevicePixelRatio(2.0)
@@ -994,7 +970,10 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             self._awaiting_response or self.pending_approval is not None
         )
         self.llm_mode_combo.setEnabled(not busy and not self._cancel_pending)
-        for name in ("settings_work_mode_combo", "settings_vision_box", "settings_context_combo"):
+        idle = not busy and not self._cancel_pending
+        server = self.logic.scene_server
+        self.undo_draft_button.setEnabled(bool(idle and server and server.can_undo_draft()))
+        for name in ("settings_work_mode_combo", "settings_language_combo", "settings_vision_box", "settings_context_combo"):
             control = getattr(self, name, None)
             if control is not None:
                 control.setEnabled(not busy and not self._cancel_pending)
@@ -1108,6 +1087,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.activity_text_label.text = status
         self.activity_text_label.setToolTip(self._last_error_text or status)
         self.activity_text_label.setStyleSheet(f"color:{color};font-size:11px;font-weight:400;")
+        self._render_approval_review_notice()
 
     def _refresh_runtime_status(self):
         bridge_ok = False
@@ -1222,13 +1202,15 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
                 lambda exc: self._dispatch_error(exc, generation),
                 llm_mode=str(self.llm_mode_combo.itemData(self.llm_mode_combo.currentIndex) or "remote"),
                 work_mode=self._work_mode,
-                vision_enabled=self._vision_enabled,
+                vision_enabled=self._visual_tools_available(),
                 context_budget_tokens=self._context_budget_tokens,
+                approval_mode=self._approval_mode,
             )
-            self.logic.set_auto_approve(bool(self.auto_approve_box.checked))
         except ServiceError as exc:
             slicer.util.errorDisplay(str(exc))
             return False
+        self._approval_mode_error = ""
+        self._latest_tool_review = None
         self._awaiting_response = False
         self._cancel_pending = False
         self._set_connection_state(True)
@@ -1246,6 +1228,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self._session_generation += 1
         self.logic.shutdown()
         self.pending_approval = None
+        self._approval_mode_error = ""
+        self._latest_tool_review = None
         self._clear_user_question()
         self._resolved_question_ids.clear()
         self.current_stream_index = None
@@ -1267,6 +1251,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.transcript_entries.clear()
         self._tool_activity_by_call.clear()
         self._tool_activity_labels.clear()
+        self._tool_reviews.clear()
         self._expanded_entries.clear()
         self._reasoning_activity_index = None
         self._transcript_scroll_pending = False
@@ -1312,6 +1297,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         if self._cancel_pending or self.logic.session is None:
             return
         try:
+            if self.logic.scene_server is not None:
+                self.logic.scene_server.set_computer_use(False)
             self.logic.cancel_turn()
         except ServiceError as exc:
             slicer.util.errorDisplay(str(exc))
@@ -1336,12 +1323,32 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             if not self.on_start_session():
                 return
         try:
-            self.logic.send_message(text, work_mode=self._work_mode,
-                                    vision_enabled=self._vision_enabled,
-                                    context_budget_tokens=self._context_budget_tokens)
-        except ServiceError as exc:
+            visual = self._visual_tools_available()
+            try:
+                self.logic.configure_scene_access(visual)
+            except ServiceError as exc:
+                if not self.logic.view_revocation_pending:
+                    raise
+                # Until revocation succeeds, the old consent cannot enable
+                # image tools. Ordinary text and processing still work.
+                visual = False
+                self.logic.configure_scene_access(False)
+                self._report_view_revocation_error(exc)
+            mode = "hybrid" if visual else "execute"
+            self.logic.send_message(text, mode=mode, work_mode=self._work_mode,
+                                    response_language=self._response_language,
+                                    vision_enabled=visual,
+                                    context_budget_tokens=self._context_budget_tokens,
+                                    approval_mode=self._approval_mode)
+        except (ServiceError, RuntimeError) as exc:
+            if self.logic.scene_server and self.logic.scene_server.computer_enabled:
+                self.logic.scene_server.set_computer_use(False)
+            if self.logic.approval_mode != self._approval_mode:
+                self._show_approval_mode_error(exc)
             slicer.util.errorDisplay(str(exc))
             return
+        self._approval_mode_error = ""
+        self._latest_tool_review = None
         self._awaiting_response = True
         self._last_event_kind = "message sent"
         self._last_event_at = time.time()
@@ -1350,35 +1357,42 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.add_entry("ME", text)
         self.prompt_edit.setPlainText("")
 
+    def _report_view_revocation_error(self, exc):
+        message = ("图像共享撤回尚未确认。图形工具保持关闭，普通文字和代码任务可继续。" if self._response_language == "zh-CN" else
+                   "Revoking image sharing is unconfirmed. Visual tools will remain off while text and code tasks remain available.")
+        self.add_entry("ERROR", message + " " + str(exc))
+
     def on_approval(self, approved: bool, *_signal_args):
-        if not self.pending_approval:
+        pending = self.pending_approval
+        if not pending:
             return
         try:
-            self.logic.respond_to_approval(self.pending_approval, approved)
+            self.logic.respond_to_approval(pending, approved)
         except ServiceError as exc:
             slicer.util.errorDisplay(str(exc))
             return
         decision = "approved" if approved else "rejected"
         self.add_entry(
             "SYSTEM",
-            f"{self.pending_approval['type'].capitalize()} '{self.pending_approval['label']}' {decision}.",
+            f"{pending['type'].capitalize()} '{pending['label']}' {decision}.",
         )
+        if pending["type"] == "tool" and pending["id"] in self._tool_reviews:
+            review = self._tool_reviews[pending["id"]]
+            review["user_decision"] = "allow" if approved else "deny"
+            self._latest_tool_review = review
+            self._refresh_tool_activity_review(pending["id"])
         self.pending_approval = None
-        self._awaiting_response = bool(approved)
+        # Tool rejection still produces a backend tool response and final reply.
+        # Only a rejected plan returns immediately to the idle composer.
+        self._awaiting_response = bool(approved) or pending["type"] == "tool"
         self._last_event_kind = f"approval {decision}"
         self._last_event_at = time.time()
-        if approved:
+        if self._awaiting_response:
             self._set_stream_status("Streaming", "#ECFDF3", "#065F46", "#86EFAC")
         else:
             self._set_stream_status("Ready", "#ECFDF3", "#065F46", "#86EFAC")
         self._render_runtime_status()
         self._set_approval_ui("No pending approval.", enabled=False)
-
-    def on_approve_with_auto(self):
-        if not self.pending_approval:
-            return
-        self.auto_approve_box.setChecked(True)
-        self.on_approval(True)
 
     def _try_handle_text_approval(self, text: str) -> bool:
         if not self.pending_approval:
@@ -1390,36 +1404,112 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         if command in {"n", "no", "reject"}:
             self.on_approval(False)
             return True
-        if command in {"a", "auto", "yes-auto", "approve-auto", "auto-approve"}:
-            self.on_approve_with_auto()
-            return True
         return False
 
-    def _sync_auto_approve_from_toolbar(self, checked: bool):
-        self.add_entry("SYSTEM", "Auto approve enabled for this session." if checked else "Auto approve disabled.")
-        if self.logic.session is not None:
-            try:
-                self.logic.set_auto_approve(checked)
-            except ServiceError as exc:
-                self._last_error_text = str(exc)
-                self.add_entry("ERROR", str(exc))
-                return
-        if checked and self.pending_approval is not None:
-            self.on_approval(True)
+    def _show_approval_mode_error(self, exc):
+        self._approval_mode_error = (
+            ("审批模式同步失败，当前后端模式未确认。发送新请求前会重试。" if self._response_language == "zh-CN" else
+             "Approval mode could not be synchronized. The backend mode is unconfirmed. A new request will retry synchronization.")
+            + " " + str(exc)
+        )
+        self.add_entry("ERROR", self._approval_mode_error)
         self._render_chat_activity()
 
-    def on_choose_workspace(self, *_args):
-        if self._awaiting_response or self.pending_approval is not None:
-            slicer.util.infoDisplay("Stop the current task before changing workspace.")
+    def _sync_approval_mode_from_toolbar(self, index: int):
+        if index < 0:
             return
-        path = qt.QFileDialog.getExistingDirectory(
-            slicer.util.mainWindow(), "Choose workspace", self._selected_workspace_root()
-        )
-        if path:
+        mode = str(self.approval_mode_combo.itemData(index) or "")
+        if mode not in {item[0] for item in APPROVAL_MODE_LABELS}:
+            return
+        self._approval_mode = mode
+        if self.logic.session is not None:
             try:
-                self._apply_workspace_folder(path)
-            except (OSError, ValueError) as exc:
-                slicer.util.errorDisplay(str(exc))
+                self.logic.set_approval_mode(mode)
+            except ServiceError as exc:
+                self._show_approval_mode_error(exc)
+                return
+        self._approval_mode_error = ""
+        self._render_chat_activity()
+
+    def _record_tool_review(self, value, call_id="", name=""):
+        if not isinstance(value, dict):
+            return None
+        reviewed_call_id = str(value.get("callId") or value.get("call_id") or call_id or "")
+        if call_id and reviewed_call_id != call_id:
+            return None
+        call_id = reviewed_call_id
+        decision = str(value.get("decision") or "")
+        if not call_id or decision not in {"allow", "ask", "deny", "error"}:
+            return None
+        previous = self._tool_reviews.get(call_id, {})
+        risk = str(value.get("risk") or "unknown")
+        review = {
+            "call_id": call_id,
+            "name": str(value.get("name") or name or previous.get("name") or "tool"),
+            "mode": str(value.get("mode") or previous.get("mode") or "auto"),
+            "decision": decision,
+            "risk": risk if risk in {"low", "medium", "high", "unknown"} else "unknown",
+            "reason": " ".join(str(value.get("reason") or previous.get("reason") or "").split())[:500],
+        }
+        if "user_decision" in previous:
+            review["user_decision"] = previous["user_decision"]
+        self._tool_reviews[call_id] = review
+        self._latest_tool_review = review
+        self._render_approval_review_notice()
+        return review
+
+    def _tool_review_text(self, review, *, reason=True, show_name=False):
+        if not review:
+            return ""
+        zh = self._response_language == "zh-CN"
+        mode_labels = {mode: chinese if zh else english for mode, english, chinese in APPROVAL_MODE_LABELS}
+        decisions = ({"allow": "允许", "ask": "转人工确认", "deny": "拒绝", "error": "评审失败"} if zh else
+                     {"allow": "Allowed", "ask": "Human confirmation needed", "deny": "Denied", "error": "Review failed"})
+        risks = ({"low": "低风险", "medium": "中风险", "high": "高风险", "unknown": "风险未知"} if zh else
+                 {"low": "Low risk", "medium": "Medium risk", "high": "High risk", "unknown": "Unknown risk"})
+        parts = [mode_labels.get(review.get("mode"), "审批" if zh else "Approval"),
+                 decisions[review["decision"]], risks[review["risk"]]]
+        if show_name:
+            parts.append(review["name"])
+        if review.get("user_decision"):
+            allowed = review["user_decision"] == "allow"
+            parts.append(("你已允许" if allowed else "你已拒绝") if zh else ("You allowed" if allowed else "You declined"))
+        text = " · ".join(parts)
+        if reason and review.get("reason"):
+            text += "\n" + review["reason"]
+        return text
+
+    def _render_approval_review_notice(self):
+        if not hasattr(self, "approval_review_notice"):
+            return
+        review = self._latest_tool_review
+        pending = self.pending_approval
+        shown_in_card = review and pending and pending["type"] == "tool" and pending["id"] == review["call_id"]
+        full_text = self._approval_mode_error or ("" if shown_in_card else self._tool_review_text(review, show_name=True))
+        color = "#FCA5A5" if self._approval_mode_error else {
+            "allow": "#86EFAC", "ask": "#FBBF24", "deny": "#FCA5A5", "error": "#FCA5A5",
+        }.get(review["decision"] if review else "", "#94A3B8")
+        displayed = full_text if len(full_text) <= 220 else full_text[:217].rstrip() + "…"
+        if self.approval_review_notice.text != displayed:
+            self.approval_review_notice.setText(displayed)
+            self.approval_review_notice.setToolTip(full_text)
+        style = f"color:{color};font-size:11px;"
+        if self.approval_review_notice.styleSheet != style:
+            self.approval_review_notice.setStyleSheet(style)
+        self.approval_review_notice.setVisible(bool(displayed))
+
+    def _refresh_tool_activity_review(self, call_id):
+        index = self._tool_activity_by_call.get(call_id)
+        if index is not None and index < len(self.transcript_entries):
+            entry = self.transcript_entries[index]
+            self._upsert_tool_activity(call_id, entry["tool_text"], entry["tool_summary"])
+
+    def _clear_resolved_tool_approval(self, call_id):
+        pending = self.pending_approval
+        if pending and pending["type"] == "tool" and pending["id"] == call_id:
+            self.pending_approval = None
+            self._awaiting_response = True
+            self._set_approval_ui("No pending approval.", enabled=False)
 
     def _apply_workspace_folder(self, path):
         workspace = Path(path).expanduser().resolve(strict=True)
@@ -1428,363 +1518,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         os.environ["MRI_AGENT_WORKSPACE"] = str(workspace)
         os.environ["MRI_AGENT_FILE_ROOTS"] = str(workspace)
         os.environ["DMRI_DEFAULT_WORKSPACE"] = str(workspace)
-        self.refresh_workspace_roots()
-        self.refresh_workspace_tree()
         return workspace
-
-    def _toggle_file_details(self, expanded):
-        self.file_metadata.setVisible(expanded)
-        self.file_details_button.setArrowType(qt.Qt.DownArrow if expanded else qt.Qt.RightArrow)
-
-    def refresh_workspace_roots(self):
-        current_path = self._selected_workspace_root()
-        self.workspace_root_combo.blockSignals(True)
-        self.workspace_root_combo.clear()
-        roots = default_workspace_roots()
-        if not roots:
-            self.workspace_root_combo.addItem("No valid workspace roots found", "")
-            self.workspace_root_combo.setEnabled(False)
-            self.workspace_root_combo.blockSignals(False)
-            return
-        selected_index = 0
-        for index, (label, path) in enumerate(roots):
-            self.workspace_root_combo.addItem(f"{label} — {path}", path)
-            if path == current_path:
-                selected_index = index
-        self.workspace_root_combo.setCurrentIndex(selected_index)
-        self.workspace_root_combo.setEnabled(len(roots) > 1)
-        self.workspace_root_combo.blockSignals(False)
-
-    def refresh_workspace_tree(self):
-        selected = self._selected_workspace_item()
-        selected_path = selected["path"] if selected else ""
-        self.workspace_tree.clear()
-        root_path = self._selected_workspace_root()
-        if not root_path:
-            self.file_metadata.setHtml(
-                "<p style='color:#667085;'>No workspace root.</p>"
-            )
-            self._set_workspace_buttons_enabled(False)
-            self.workspace_summary_label.text = "No workspace root."
-            return
-        root_dir = Path(root_path)
-        current_text = self.workspace_root_combo.currentText
-        root_label = current_text.split(" — ", 1)[0] if current_text else root_dir.name
-        root_metadata = self._workspace_metadata(str(root_dir), root_label, kind_override="folder")
-        root_item = qt.QTreeWidgetItem(
-            [
-                root_dir.name or root_path,
-                KIND_LABELS["folder"],
-                root_metadata["subjectId"] or "—",
-                root_metadata["space"] or "unknown",
-                self._status_for_path(str(root_dir), "folder"),
-            ]
-        )
-        self._set_tree_item_data(root_item, root_metadata, True)
-        self.workspace_tree.addTopLevelItem(root_item)
-        self._populate_tree(root_item, root_dir, root_label, 0)
-        root_item.setExpanded(True)
-        self._refresh_workspace_statuses()
-        restored_selection = self._select_workspace_path(selected_path) if selected_path else False
-        if not restored_selection:
-            self.file_metadata.setHtml(
-                "<p style='color:#667085;'>Select a file.</p>"
-            )
-            self._set_workspace_buttons_enabled(False)
-
-    def _populate_tree(self, parent_item, directory: Path, root_label: str, depth: int):
-        if depth >= MAX_TREE_DEPTH:
-            parent_item.addChild(qt.QTreeWidgetItem(["… deeper levels hidden", "Truncated"]))
-            return
-        try:
-            children = sorted(
-                [child for child in directory.iterdir() if not child.name.startswith(".")],
-                key=lambda entry: (entry.is_file(), entry.name.lower()),
-            )
-        except OSError as exc:
-            parent_item.addChild(qt.QTreeWidgetItem([f"[unreadable] {exc}", "Error"]))
-            return
-
-        for index, child in enumerate(children):
-            if index >= MAX_TREE_ITEMS_PER_DIR:
-                parent_item.addChild(
-                    qt.QTreeWidgetItem(
-                        [f"… {len(children) - MAX_TREE_ITEMS_PER_DIR} more entries hidden", "Truncated", "—", "—", "—"]
-                    )
-                )
-                break
-            if child.is_dir():
-                metadata = self._workspace_metadata(str(child), root_label, kind_override="folder")
-                item = qt.QTreeWidgetItem(
-                    [
-                        child.name,
-                        KIND_LABELS["folder"],
-                        metadata["subjectId"] or "—",
-                        metadata["space"] or "unknown",
-                        self._status_for_path(str(child), "folder"),
-                    ]
-                )
-                self._set_tree_item_data(item, metadata, True)
-                parent_item.addChild(item)
-                self._populate_tree(item, child, root_label, depth + 1)
-            else:
-                metadata = self._workspace_metadata(str(child), root_label)
-                kind = metadata["kind"]
-                item = qt.QTreeWidgetItem(
-                    [
-                        child.name,
-                        KIND_LABELS.get(kind, kind),
-                        metadata["subjectId"] or "—",
-                        metadata["space"] or "unknown",
-                        self._status_for_path(str(child), kind),
-                    ]
-                )
-                self._set_tree_item_data(item, metadata, False)
-                parent_item.addChild(item)
-
-    def _set_tree_item_data(self, item, metadata: dict[str, Any], is_dir: bool):
-        item.setData(0, qt.Qt.UserRole, metadata.get("path", ""))
-        item.setData(0, qt.Qt.UserRole + 1, metadata.get("rootLabel", ""))
-        item.setData(0, qt.Qt.UserRole + 2, int(is_dir))
-        item.setData(0, qt.Qt.UserRole + 3, metadata.get("kind", ""))
-        item.setData(0, qt.Qt.UserRole + 4, metadata.get("subjectId", ""))
-        item.setData(0, qt.Qt.UserRole + 5, metadata.get("space", ""))
-
-    def _selected_workspace_item(self):
-        item = self.workspace_tree.currentItem()
-        if item is None:
-            return None
-        path = item.data(0, qt.Qt.UserRole)
-        root_label = item.data(0, qt.Qt.UserRole + 1) or ""
-        is_dir = bool(item.data(0, qt.Qt.UserRole + 2))
-        kind = item.data(0, qt.Qt.UserRole + 3) or ""
-        subject_id = item.data(0, qt.Qt.UserRole + 4) or ""
-        space = item.data(0, qt.Qt.UserRole + 5) or ""
-        if not path:
-            return None
-        return {
-            "path": str(path),
-            "rootLabel": str(root_label),
-            "isDir": is_dir,
-            "kind": str(kind),
-            "subjectId": str(subject_id),
-            "space": str(space),
-        }
-
-    def _selected_workspace_root(self) -> str:
-        index = self.workspace_root_combo.currentIndex
-        if index < 0:
-            return ""
-        value = self.workspace_root_combo.itemData(index)
-        return str(value or "")
-
-    def on_workspace_selection_changed(self):
-        self.file_details_button.setChecked(False)
-        item = self._selected_workspace_item()
-        if item is None:
-            self._set_workspace_buttons_enabled(False)
-            return
-        if item["isDir"]:
-            directory = Path(item["path"])
-            summary = self._directory_summary_html(directory, item["rootLabel"])
-            self.file_metadata.setHtml(summary)
-            self._set_workspace_buttons_enabled(False)
-            return
-        metadata = collect_file_metadata(item["path"], item["rootLabel"])
-        self.file_metadata.setHtml(self._metadata_to_html(metadata, title="Selected file"))
-        self._set_workspace_buttons_enabled(True)
-        self.load_file_button.setEnabled(item["kind"] in SUPPORTED_FILE_KINDS)
-
-    def on_workspace_item_activated(self, _item=None, _column=0):
-        selected = self._selected_workspace_item()
-        if selected and not selected["isDir"] and selected["kind"] in SUPPORTED_FILE_KINDS:
-            self.on_load_selected_file()
-
-    def on_load_selected_file(self):
-        selected = self._selected_workspace_item()
-        if selected is None or selected["isDir"]:
-            slicer.util.infoDisplay("Choose a file from the workspace tree first.")
-            return
-        try:
-            asset = self._load_path_into_scene(selected["path"], selected["rootLabel"])
-        except Exception as exc:  # noqa: BLE001
-            slicer.util.errorDisplay(str(exc))
-            return
-        if asset is not None:
-            self.add_entry(
-                "SYSTEM",
-                f"Loaded {Path(selected['path']).name} into the scene as {asset.kind}.",
-            )
-            self._refresh_workspace_statuses()
-        else:
-            self.add_entry("SYSTEM", f"Loaded scene file {Path(selected['path']).name}.")
-
-    def sync_scene_assets(self):
-        for class_name in SCENE_NODE_CLASSES:
-            try:
-                nodes = slicer.util.getNodesByClass(class_name)
-            except Exception:  # noqa: BLE001
-                continue
-            for node in nodes:
-                self.asset_registry.register_node(node)
-        self._refresh_workspace_statuses()
-
-    def on_insert_selected_file_into_prompt(self):
-        selected = self._selected_workspace_item()
-        if selected is None or selected["isDir"]:
-            slicer.util.infoDisplay("Choose a file from the workspace tree first.")
-            return
-        cursor = self.prompt_edit.textCursor()
-        current = self.prompt_edit.toPlainText()
-        start, end = cursor.selectionStart(), cursor.selectionEnd()
-        prefix = " " if start and not current[start - 1].isspace() else ""
-        suffix = " " if end < len(current) and not current[end].isspace() else ""
-        cursor.insertText(prefix + selected["path"] + suffix)
-        self.prompt_edit.setTextCursor(cursor)
-        self.show_chat_window(focus_prompt=True)
-
-    def _load_path_into_scene(self, path: str, root_label: str):
-        existing = self.asset_registry.get_by_path(path)
-        if existing is not None:
-            node = slicer.mrmlScene.GetNodeByID(existing.mrml_node_id)
-            if node is not None:
-                self._apply_default_visualization(node, existing.kind)
-            return existing
-
-        kind = detect_file_kind(path)
-        if kind == "scene":
-            if not slicer.util.loadScene(path):
-                raise RuntimeError(f"Failed to load Slicer scene: {path}")
-            self.sync_scene_assets()
-            return None
-
-        file_type = self._file_type_for_kind(kind)
-        if file_type is None:
-            raise RuntimeError(f"Unsupported file type for loading: {path}")
-        properties = {"labelmap": True} if kind == "labelmap" else {}
-        loaded = slicer.util.loadNodeFromFile(path, file_type, properties, returnNode=True)
-        node = self._normalize_loaded_node(loaded)
-        if node is None:
-            raise RuntimeError(f"Slicer did not return a loaded node for: {path}")
-        if kind == "labelmap" and not node.IsA("vtkMRMLLabelMapVolumeNode"):
-            slicer.mrmlScene.RemoveNode(node)
-            raise RuntimeError(f"Slicer did not load the mask as a labelmap: {path}")
-        asset = self.asset_registry.register_node(
-            node,
-            workspace_path=path,
-            source_root=root_label,
-            kind=kind,
-        )
-        self._apply_default_visualization(node, asset.kind)
-        self._refresh_workspace_statuses()
-        return asset
-
-    def _file_type_for_kind(self, kind: str) -> Optional[str]:
-        mapping = {
-            "scalar_volume": "VolumeFile",
-            "diffusion_volume": "VolumeFile",
-            "labelmap": "VolumeFile",
-            "segmentation": "SegmentationFile",
-            "fiber_bundle": "FiberBundleFile",
-            "model": "ModelFile",
-            "markups": "MarkupsFile",
-        }
-        return mapping.get(kind)
-
-    def _normalize_loaded_node(self, loaded):
-        if hasattr(loaded, "GetID"):
-            return loaded
-        if isinstance(loaded, tuple) and len(loaded) == 2:
-            success, node = loaded
-            if success and hasattr(node, "GetID"):
-                return node
-        return None
-
-    def _apply_default_visualization(self, node, kind: str):
-        app_logic = slicer.app.applicationLogic()
-        selection_node = app_logic.GetSelectionNode()
-        if kind in {"scalar_volume", "diffusion_volume"}:
-            try:
-                node.CreateDefaultDisplayNodes()
-            except AttributeError:
-                pass
-            display_node = node.GetDisplayNode() if hasattr(node, "GetDisplayNode") else None
-            if display_node is not None:
-                if hasattr(display_node, "AutoWindowLevelOn"):
-                    display_node.AutoWindowLevelOn()
-                if hasattr(display_node, "SetVisibility"):
-                    display_node.SetVisibility(True)
-            selection_node.SetReferenceActiveVolumeID(node.GetID())
-            selection_node.SetReferenceSecondaryVolumeID("")
-            selection_node.SetReferenceActiveLabelVolumeID("")
-            app_logic.PropagateVolumeSelection()
-            slicer.util.setSliceViewerLayers(
-                background=node,
-                foreground=None,
-                label=None,
-                fit=True,
-                rotateToVolumePlane=True,
-            )
-            qt.QTimer.singleShot(
-                120,
-                lambda node_id=node.GetID(): self._fit_active_volume_views(node_id),
-            )
-            return
-        if kind == "labelmap":
-            try:
-                selection_node.SetReferenceActiveLabelVolumeID(node.GetID())
-                app_logic.PropagateVolumeSelection()
-            except AttributeError:
-                pass
-            slicer.util.resetSliceViews()
-            return
-        try:
-            node.CreateDefaultDisplayNodes()
-        except AttributeError:
-            pass
-        display_node = node.GetDisplayNode() if hasattr(node, "GetDisplayNode") else None
-        if display_node is None:
-            return
-        try:
-            display_node.SetVisibility(True)
-        except AttributeError:
-            pass
-        if kind == "segmentation":
-            for method_name in ("SetVisibility2D", "SetVisibility3D"):
-                if hasattr(display_node, method_name):
-                    getattr(display_node, method_name)(True)
-        if kind in {"fiber_bundle", "model", "markups"} and hasattr(display_node, "SetVisibility3D"):
-            display_node.SetVisibility3D(True)
-        if kind in {"fiber_bundle", "model"}:
-            try:
-                slicer.util.resetThreeDViews()
-            except Exception:
-                pass
-
-    def _set_workspace_buttons_enabled(self, enabled: bool):
-        self.load_file_button.setEnabled(enabled)
-        self.insert_file_context_button.setEnabled(enabled)
-
-    def _metadata_to_html(self, metadata: dict[str, Any], title: str = "Metadata") -> str:
-        rows = []
-        for key in sorted(metadata.keys()):
-            value = metadata[key]
-            if value in ("", None):
-                continue
-            rows.append(
-                f"<tr><td style='padding:2px 8px 2px 0;color:#94A3B8;vertical-align:top;'>{html.escape(str(key))}</td>"
-                f"<td style='padding:2px 0;color:#CBD5E1;'>{html.escape(str(value))}</td></tr>"
-            )
-        if not rows:
-            rows.append(
-                "<tr><td colspan='2' style='color:#94A3B8;'>No structured metadata available.</td></tr>"
-            )
-        return (
-            f"<div style=\"font-family:{UI_FONT_STACK};color:#CBD5E1;\">"
-            f"<b style='color:#93C5FD;'>{html.escape(title)}</b><br><table style='margin-top:6px;'>"
-            + "".join(rows)
-            + "</table></div>"
-        )
 
     def _markdown_to_html_fragment(self, text: str, color: str) -> str:
         clean = textwrap.dedent(text or "").strip("\n")
@@ -1810,111 +1544,6 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             "</style>"
             f"{body}</div>"
         )
-
-    def _directory_summary_html(self, directory: Path, root_label: str) -> str:
-        try:
-            children = [child for child in directory.iterdir() if not child.name.startswith(".")]
-        except OSError as exc:
-            return f"<p style='color:#B42318;'>Failed to read directory: {html.escape(str(exc))}</p>"
-        subdirs = sum(1 for child in children if child.is_dir())
-        supported_files = sum(
-            1
-            for child in children
-            if child.is_file() and detect_file_kind(child) in SUPPORTED_FILE_KINDS
-        )
-        data = {
-            "path": str(directory),
-            "rootLabel": root_label,
-            "subjectId": "",
-            "space": "",
-            "subdirectories": subdirs,
-            "supportedFiles": supported_files,
-        }
-        return self._metadata_to_html(data, title="Selected directory")
-
-    def _normalize_agent_output_path(self, raw_path: str) -> str:
-        path = str(raw_path or "").strip()
-        if not path:
-            return path
-        aliases: list[tuple[str, str]] = []
-        aliases_env = os.environ.get("MRI_AGENT_PATH_ALIASES", "").strip()
-        if aliases_env:
-            for item in aliases_env.split(","):
-                token = item.strip()
-                if not token or "=" not in token:
-                    continue
-                legacy_prefix, canonical_prefix = token.split("=", 1)
-                legacy_prefix = legacy_prefix.strip().rstrip("/\\")
-                canonical_prefix = canonical_prefix.strip().rstrip("/\\")
-                if legacy_prefix and canonical_prefix:
-                    aliases.append((legacy_prefix, canonical_prefix))
-        for legacy_prefix, canonical_prefix in aliases:
-            if path == legacy_prefix or path.startswith(legacy_prefix + "/"):
-                suffix = path[len(legacy_prefix):]
-                normalized = canonical_prefix + suffix
-                normalized_path = Path(normalized)
-                # Prefer canonical processed root whenever available.
-                if normalized_path.exists() or not Path(path).exists():
-                    return normalized
-        if "/data_processed/" in path:
-            normalized = path.replace("/data_processed/", "/processed/")
-            if Path(normalized).exists() or not Path(path).exists():
-                return normalized
-        if path.endswith("/data_processed"):
-            normalized = path[: -len("/data_processed")] + "/processed"
-            if Path(normalized).exists() or not Path(path).exists():
-                return normalized
-        return path
-
-    def _prioritize_primary_tract_outputs(self, paths: list[str]) -> list[str]:
-        if not paths:
-            return paths
-        seen: set[str] = set()
-        selected: list[str] = []
-        second_tensor_candidates: list[str] = []
-        for path in paths:
-            lower = path.lower()
-            if "tractswithsecondtensor" in lower:
-                second_tensor_candidates.append(path)
-                continue
-            if path not in seen:
-                selected.append(path)
-                seen.add(path)
-        if selected:
-            return selected
-        # Fallback: keep second-tensor outputs only if no primary output exists.
-        for path in second_tensor_candidates:
-            if path not in seen:
-                selected.append(path)
-                seen.add(path)
-        return selected
-
-    def _register_output_paths(self, paths: list[str]):
-        changed = False
-        normalized_paths = [
-            self._normalize_agent_output_path(str(raw_path or "").strip())
-            for raw_path in paths
-        ]
-        for path in self._prioritize_primary_tract_outputs(normalized_paths):
-            if not path:
-                continue
-            output_path = Path(path)
-            metadata = collect_file_metadata(path, "Agent output") if output_path.exists() else {
-                "path": path,
-                "name": output_path.name or path,
-                "kind": "folder" if str(path).endswith("/") else detect_file_kind(path),
-                "subjectId": "",
-                "space": infer_space(path),
-                "suffix": "".join(output_path.suffixes) or output_path.suffix,
-                "rootLabel": "Agent output",
-                "missing": True,
-            }
-            self.recent_outputs[path] = metadata
-            changed = True
-        if changed:
-            self.refresh_workspace_roots()
-            self.refresh_workspace_tree()
-            self.sync_scene_assets()
 
     def _dispatch_event(self, payload, generation=None):
         generation = self._session_generation if generation is None else generation
@@ -2046,7 +1675,8 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             self._transcript_render_timer.stop()
             self.render_transcript()
             if follow_reply and reply_index is not None and finish_reason not in {"cancelled", "length"}:
-                qt.QTimer.singleShot(0, lambda: self.transcript.scrollToAnchor(f"message-{reply_index}"))
+                self._reply_anchor = f"message-{reply_index}"
+                self._reply_scroll_timer.start(0)
             return
         if kind == "info":
             self.add_entry("INFO", str(payload.get("value", "")))
@@ -2065,6 +1695,24 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             return
         if kind == "usage":
             return
+        if kind == "tool_review":
+            review = self._record_tool_review(payload.get("value"))
+            if review is None:
+                return
+            call_id, name = review["call_id"], review["name"]
+            if call_id in self._tool_activity_by_call:
+                self._refresh_tool_activity_review(call_id)
+            else:
+                status = {"allow": "Review allowed", "ask": "Awaiting approval",
+                          "deny": "Rejected", "error": "Failed"}[review["decision"]]
+                self._upsert_tool_activity(call_id, f"Tool: {name}", f"{status} · {tool_activity(name, {})}")
+            if self.pending_approval and self.pending_approval["type"] == "tool" and self.pending_approval["id"] == call_id:
+                if review["decision"] == "deny":
+                    self._clear_resolved_tool_approval(call_id)
+                else:
+                    self._set_approval_review_reason(review)
+                    self._update_approval_layout()
+            return
         if kind == "plan_ready":
             value = payload.get("value", {})
             label = value.get("current") or "Plan"
@@ -2082,8 +1730,6 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
                 details=details,
             )
             self.add_entry("PLAN", details, summary=f"Plan · {preview}")
-            if self.auto_approve_box.checked:
-                self.on_approval(True)
             return
         if kind in {"tool_call_request", "tool_call"}:
             value = payload.get("value", {})
@@ -2091,21 +1737,75 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             name = value.get("name", "tool")
             args = value.get("args") or {}
             action = tool_activity(name, args)
+            share_views = name == "share_slicer_views"
+            if share_views:
+                action = "共享 Slicer 视图" if self._response_language == "zh-CN" else "Share Slicer views"
+            self._tool_activity_labels[call_id] = action
             is_stage = name in {"execute_stage", "execute_slicer_stage"}
             preview, details = tool_review(name, args)
-            self.pending_approval = {"type": "tool", "id": call_id, "label": action}
+            review = self._record_tool_review(value.get("review"), call_id, name) or self._tool_reviews.get(call_id)
+            if review and review["decision"] == "deny":
+                self._upsert_tool_activity(call_id, f"Tool: {name}\n\n{details}", f"Rejected · {action}")
+                return
+            self.pending_approval = {"type": "tool", "id": call_id, "label": action, "name": name}
             self._awaiting_response = False
+            banner = "Allow this processing stage?" if is_stage else "Allow this operation?"
+            if self._response_language == "zh-CN":
+                banner = "允许执行此阶段？" if is_stage else "允许本次操作？"
+            if share_views:
+                model = str(self.llm_mode_combo.currentText)
+                if self._response_language == "zh-CN":
+                    banner = "允许本次会话按需共享 Slicer 视图？"
+                    preview = (f"允许后，本次会话在任务需要时可将所请求的 Slicer 视图、截图或图像发送给当前模型 {model}。\n\n"
+                               "图像可能含文字标记或面部特征，请使用公开或已脱敏的数据。"
+                               "Slicer Python、Shell 和文件操作仍按所选审批模式执行，可能修改场景或文件。")
+                else:
+                    banner = "Allow Slicer view sharing for this session?"
+                    preview = (f"When needed in this session, the requested Slicer views, screenshots or images may be sent to {model}.\n\n"
+                               "Images may contain labels or facial features. Use public or de-identified data. "
+                               "Slicer Python, shell and file tools follow the selected approval mode and may modify the scene or files.")
+            target = None
+            targets = ("keep_component", "paint", "erase", "polygon", "erase_polygon")
+            if ((name == "slicer_edit" and args.get("action") in targets
+                    or name == "slicer_grow" and args.get("stage") in ("preview", "apply", "refine")
+                    or name == "slicer_batch" and isinstance(args.get("steps"), list)
+                    and any(isinstance(step, dict) and step.get("action") in targets for step in args["steps"]))
+                    and self.logic.scene_server):
+                try:
+                    view, target = self.logic.scene_server.target_preview(args)
+                    banner = (f"请核对 {view} 视图中的目标位置" if self._response_language == "zh-CN"
+                              else f"Review the proposed target in {view}")
+                    if name == "slicer_grow":
+                        zh = self._response_language == "zh-CN"
+                        status = self.logic.scene_server.growth_summary()
+                        local = (args.get("scope") or status.get("scope")) == "local_3d"
+                        scope = (("局部三维" if local else "当前层") if zh else
+                                 ("local 3D" if local else "current slice"))
+                        if args.get("stage") == "apply":
+                            count = status["candidate_voxels"]
+                            preview = (f"{scope}候选共 {count:,} 个体素。并入草稿后可撤销。" if zh else
+                                       f"Add {scope} candidate ({count:,} voxels) to the draft. One undo.")
+                        else:
+                            if args.get("foreground") or args.get("background"):
+                                banner = ("绿色为目标，红色为背景" if zh else
+                                          "Green target seeds, red background seeds")
+                            preview = (f"用 Grow from seeds 生成{scope}预览。草稿保持不变。" if zh else
+                                       f"Preview Grow from seeds on {scope}. No draft change.")
+                except (KeyError, ValueError, RuntimeError, TypeError, AttributeError):
+                    banner = ("目标预览不可用，请拒绝并重新观察。" if self._response_language == "zh-CN"
+                              else "Target preview unavailable. Decline and ask for a new view.")
             self._set_approval_ui(
-                "Allow this processing stage?" if is_stage else "Allow this operation?",
+                banner,
                 enabled=True,
                 summary=preview,
                 details=details,
+                target=target,
+                review=review,
+                share_views=share_views,
             )
             if is_stage and details:
                 self.add_entry("PLAN", details, summary=f"Plan · {preview}")
             self._upsert_tool_activity(call_id, f"Tool: {name}\n\n{details}", f"Awaiting approval · {action}")
-            if self.auto_approve_box.checked:
-                self.on_approval(True)
             return
         if kind == "tool_call_start":
             value = payload.get("value", {})
@@ -2114,6 +1814,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             args = value.get("args") or {}
             action = tool_activity(name, args)
             self._tool_activity_labels[call_id] = action
+            self._clear_resolved_tool_approval(call_id)
             details = f"Tool: {name}\n\nArguments:\n{self._compact_json(args)}"
             self._upsert_tool_activity(call_id, details, f"Running · {action}")
             return
@@ -2122,16 +1823,19 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             output = value.get("output", "")
             name = value.get("name", "tool")
             call_id = value.get("callId") or value.get("call_id") or ""
+            self._clear_resolved_tool_approval(call_id)
             action = self._tool_activity_labels.pop(call_id, tool_activity(name, {}))
             output_paths = [str(path) for path in value.get("output_paths") or []]
             extra = ""
             if output_paths:
                 extra = "\n\nOutputs:\n" + "\n".join(output_paths)
-                self._register_output_paths(output_paths)
             body = output.strip() if isinstance(output, str) else self._compact_json(output)
             if len(body) > 6000:
                 body = body[:6000] + "\n[Output preview truncated in UI]"
             outcome = tool_outcome(output)
+            review = self._tool_reviews.get(call_id)
+            if review and review["decision"] == "deny":
+                outcome = "Rejected"
             self._upsert_tool_activity(
                 call_id, f"Tool: {name}\n\n{body or 'completed'}{extra}",
                 f"{outcome} · {action}",
@@ -2173,13 +1877,21 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         return len(self.transcript_entries) - 1
 
     def _upsert_tool_activity(self, call_id: str, text: str, summary: str):
+        review = self._tool_reviews.get(call_id)
+        rendered_text = text
+        rendered_summary = summary
+        if review:
+            rendered_text += "\n\n" + self._tool_review_text(review)
+            rendered_summary += " · " + self._tool_review_text(review, reason=False)
         index = self._tool_activity_by_call.get(call_id)
         if index is None or index >= len(self.transcript_entries):
-            index = self.add_entry("TOOL", text, summary=summary)
+            index = self.add_entry("TOOL", rendered_text, summary=rendered_summary)
             if call_id and index is not None:
                 self._tool_activity_by_call[call_id] = index
+                self.transcript_entries[index].update(tool_text=text, tool_summary=summary)
             return
-        self.transcript_entries[index].update(text=text, summary=summary)
+        self.transcript_entries[index].update(text=rendered_text, summary=rendered_summary,
+                                              tool_text=text, tool_summary=summary)
         self._transcript_render_timer.stop()
         self.render_transcript()
 
@@ -2235,6 +1947,7 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         body = render_conversation(
             self.transcript_entries, self._expanded_entries, self._markdown_to_html_fragment,
             working=bool(self._awaiting_response or self.pending_approval),
+            chinese=self._response_language == "zh-CN",
             image_width=max(80, int(self.transcript.viewport().width) - 16),
         )
         rendered_html = (
@@ -2333,115 +2046,6 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
             return f"{kind} · {self._compact_json(value)}"
         return " · ".join([kind, *parts])
 
-    def _workspace_metadata(
-        self,
-        path: str,
-        root_label: str,
-        kind_override: Optional[str] = None,
-    ) -> dict[str, Any]:
-        metadata = collect_file_metadata(path, root_label)
-        if kind_override is not None:
-            metadata["kind"] = kind_override
-        return metadata
-
-    def _workspace_filter_query(self) -> str:
-        return self.workspace_search_edit.text.strip().lower()
-
-    def _item_matches_workspace_filters(self, item) -> bool:
-        query = self._workspace_filter_query()
-        if not query:
-            return True
-        values = [
-            item.text(0),
-            str(item.data(0, qt.Qt.UserRole) or ""),
-            str(item.data(0, qt.Qt.UserRole + 4) or ""),
-            str(item.data(0, qt.Qt.UserRole + 5) or ""),
-            str(item.data(0, qt.Qt.UserRole + 3) or ""),
-        ]
-        return any(query in value.lower() for value in values if value)
-
-    def _apply_workspace_filters(self, *_args):
-        if self.workspace_tree.topLevelItemCount == 0:
-            self.workspace_summary_label.text = "No workspace data is loaded."
-            return
-
-        root_item = self.workspace_tree.topLevelItem(0)
-        stats = {"visibleDirs": 0, "visibleFiles": 0}
-
-        def walk(item):
-            is_dir = bool(item.data(0, qt.Qt.UserRole + 2))
-            matches_self = self._item_matches_workspace_filters(item)
-            child_visible = False
-            for index in range(item.childCount()):
-                if walk(item.child(index)):
-                    child_visible = True
-            visible = matches_self or child_visible or item is root_item
-            item.setHidden(not visible)
-            if visible:
-                if is_dir:
-                    stats["visibleDirs"] += 1
-                else:
-                    stats["visibleFiles"] += 1
-            return visible
-
-        walk(root_item)
-        self.workspace_tree.expandToDepth(1 if self._workspace_filter_query() else 0)
-        self.workspace_summary_label.text = (
-            f"{stats['visibleFiles']} files · {stats['visibleDirs']} folders"
-        )
-
-    def _refresh_workspace_statuses(self):
-        def walk(item):
-            path = str(item.data(0, qt.Qt.UserRole) or "")
-            kind = str(item.data(0, qt.Qt.UserRole + 3) or "")
-            if path:
-                item.setText(4, self._status_for_path(path, kind))
-            for index in range(item.childCount()):
-                walk(item.child(index))
-
-        for index in range(self.workspace_tree.topLevelItemCount):
-            walk(self.workspace_tree.topLevelItem(index))
-        self._apply_workspace_filters()
-
-
-    def _status_for_path(self, path: str, kind: str) -> str:
-        flags: list[str] = []
-        if self.asset_registry.get_by_path(path) is not None:
-            flags.append("Loaded")
-        if path in self.recent_outputs:
-            flags.append("Output")
-        if not flags and kind == "folder":
-            return "—"
-        return " · ".join(flags) if flags else "Available"
-
-    def _find_workspace_item_by_path(self, target_path: str):
-        def walk(item):
-            if str(item.data(0, qt.Qt.UserRole) or "") == target_path:
-                return item
-            for index in range(item.childCount()):
-                match = walk(item.child(index))
-                if match is not None:
-                    return match
-            return None
-
-        for index in range(self.workspace_tree.topLevelItemCount):
-            match = walk(self.workspace_tree.topLevelItem(index))
-            if match is not None:
-                return match
-        return None
-
-    def _select_workspace_path(self, target_path: str) -> bool:
-        item = self._find_workspace_item_by_path(target_path)
-        if item is None:
-            return False
-        parent = item.parent()
-        while parent is not None:
-            parent.setExpanded(True)
-            parent = parent.parent()
-        self.workspace_tree.setCurrentItem(item)
-        self.workspace_tree.scrollToItem(item)
-        return True
-
     def _toggle_approval_details(self, expanded: bool):
         self.approval_details_edit.setVisible(expanded)
         self.approval_details_button.text = "Hide technical details" if expanded else "View technical details"
@@ -2468,8 +2072,32 @@ class BaseAgentPanelWidget(ScriptedLoadableModuleWidget):
         self.approval_card.updateGeometry()
         self._apply_chat_height()
 
-    def _set_approval_ui(self, label: str, enabled: bool, summary: str = "", details: str = ""):
+    def _set_approval_review_reason(self, review):
+        text = self._tool_review_text(review)
+        self.approval_review_label.setText(text)
+        self.approval_review_label.setVisible(bool(text))
+
+    def _set_approval_ui(self, label: str, enabled: bool, summary: str = "", details: str = "", target=None, review=None, share_views=False):
         self.approval_label.text = label
+        self._set_approval_review_reason(review if enabled else None)
+        zh = self._response_language == "zh-CN"
+        if share_views:
+            self.approve_button.setText("允许本次会话共享" if zh else "Allow for this session")
+            self.reject_button.setText("不允许共享" if zh else "Decline sharing")
+            self.approval_note.setText("关闭视觉输入或结束会话后停止共享。所有审批模式均须单独确认共享。" if zh else
+                                       "Turn off visual input or end the session to stop sharing. This confirmation is required in every approval mode.")
+        else:
+            self.approve_button.setText("允许本次操作" if zh else "Allow this operation")
+            self.reject_button.setText("拒绝" if zh else "Decline")
+            self.approval_note.setText("允许仅对本次操作生效。上方审批模式适用于后续请求。" if zh else
+                                       "Allow applies only to this operation. The approval mode controls future requests.")
+        self.target_preview.clear()
+        if target is not None:
+            self.target_preview.setPixmap(target)
+        self.target_preview.setVisible(target is not None)
+        self.approval_note.setVisible(target is None)
+        self.approval_summary_label.setMinimumHeight(68 if target is not None else 200)
+        self.approval_summary_label.setMaximumHeight(68 if target is not None else 280)
         self.approval_summary_label.setHtml(review_html(summary))
         self.approval_summary_label.setVisible(enabled and bool(summary))
         self.approval_details_edit.setPlainText(details)

@@ -1,8 +1,8 @@
 <div align="center">
 
-# dMRI-Agent
+# SlicerAgent
 
-**Protocol-driven diffusion MRI workflows in 3D Slicer**
+**Computer Use for 3D Slicer and protocol-driven diffusion MRI workflows**
 
 [![Python](https://img.shields.io/badge/Language-Python-3776AB?logo=python&logoColor=white)](#key-dependencies)
 [![3D Slicer](https://img.shields.io/badge/Interface-3D_Slicer_5.6%2B-58728B)](#installation)
@@ -15,6 +15,55 @@
 [Demo](#demo) | [Overview](#overview) | [Installation](#installation) | [Quick Start](#quick-start) | [Protocols](#protocols) | [Dependencies](#key-dependencies) | [Development](#development) | [License](#license)
 
 </div>
+
+## SlicerAgent developer preview
+
+Open **Cases** below the conversation to save or restore a local Slicer MRB.
+The default library is `~/SlicerAgent Local Cases`. Set `SLICER_AGENT_CASES_DIR` before
+launch to select an existing library. Each revision is an independent archive.
+Save the entire scene by default, or pick a subset. Load a revision in one step from the
+library or export a standalone MRB. The built-in [case skill](protocols/SLICER_CASE_LIBRARY/code_templates/slicer-case-library/SKILL.md)
+guides `slicer_case_save` and `slicer_case_load` against the same local library on request.
+Nothing is archived on import. See [病例库操作与存储说明](COMPUTER_USE.md#病例库).
+
+Describe the task directly. The agent can inspect a rendered Slicer view, sample the underlying volume, draw on an
+independent segmentation draft and check its 3D surface. For irregular targets the agent can mark
+foreground and background strokes, preview native **Grow from seeds**, refine and apply the result.
+The default scope keeps the current source slice. Batch operations share a single undo checkpoint.
+The panel combines normal tools and visual actions when the profile supports images and vision
+is enabled. The first request to share views asks for consent for the current session. Text-only
+models and sessions with vision off can still use regular tools. Slicer Python
+can return a fresh viewport in the same call. External shell commands and arbitrary Python changes
+can affect existing data outside the scope of draft undo.
+For paired skull and hematoma requests, SlicerAgent can use native Volumes,
+Segment Editor and Segment Statistics operations. A high-density candidate requires manual review.
+Choose Auto, 简体中文 or English in Settings to change the reply language for the next message.
+The [Chinese walkthrough and test guide](COMPUTER_USE.md) covers the public CT example, the source launcher,
+model consent and limitations. The published dMRI-Agent 1.1.0 installer predates this mode.
+The preview keeps the existing module and installer identifiers. On macOS, launch `SlicerAgent.command` from a checkout with the Python environment configured.
+
+The [shared Slicer manual](protocols/SLICER_MANUAL/PROTOCOL.md) indexes 39 built-in modules in one
+supplemental Protocol. Search by task or read a single [Segment Editor effect](protocols/SLICER_MANUAL/code_templates/modules/SegmentEditor.md).
+The local lookup sends text by default. A [CT example](protocols/SLICER_MANUAL/code_templates/examples/ct-draft.md)
+shows which operations run together and where the agent needs a fresh observation.
+
+The separate [Slicer casebook](protocols/SLICER_CASES/PROTOCOL.md) covers all four chapters of the
+Chinese 5.6.2 tutorial. Use `slicer_case` to look up a workflow, a numbered subsection or a single
+[book illustration](protocols/SLICER_CASES/code_templates/figures/INDEX.md). Check module availability
+and the [version notes](protocols/SLICER_CASES/code_templates/notes.md) before applying legacy examples.
+
+For [ROI-based tract selection](protocols/SLICER_MANUAL/code_templates/modules/tractography.md),
+load a SlicerDMRI fiber bundle and identify labelmaps or binary segments. The local CPU filter can
+combine waypoints, exclusions and pairs of endpoint regions. Preview counts or create a distinct
+bundle. For [TractCloud](https://github.com/SlicerDMRI/TractCloud) use the optional local CPU worker
+(`python -m backend.tractcloud_setup --install`). The `slicer_bundle` tool classifies existing
+whole-brain tractography and can select one patient side for CST using an aligned binary brain mask.
+For native single-shell DWI near b=1000 the SlicerDMRI tutorial preset can first build those inputs.
+Subsequent requests can reuse unchanged tracking and the last in-memory class vector.
+Previously selected or unrelated bundles cannot stand in for matched whole-brain inputs.
+See [setup, verification and limitations](COMPUTER_USE.md#本地-tractcloud-分束).
+
+## About the base project
 
 dMRI-Agent connects natural-language requests to local neuroimaging tools and
 the active [3D Slicer](https://www.slicer.org/) scene. Reusable **Protocols**
@@ -125,15 +174,18 @@ templates require a compatible execution environment on Windows.
 
 ## Quick Start
 
-1. Open Slicer and select **Modules > Diffusion MRI > dMRI-Agent**.
+1. Open Slicer and select **Modules > SlicerAgent**.
 2. Select a provider in the top toolbar. Open **Settings**, enter the API key
    and model name, then click **Save & Test**. Use **Get model list** to discover
    model names; fetching the list does not automatically change the selection.
-3. Choose a **Workspace** in Settings or **Files > Workspace > Choose...**.
-   Both controls use the same folder. Expand Files to browse or search files;
-   **Insert into Prompt** inserts the selected file's path into Chat.
+3. Select your **Workspace** in Settings. Drop local files or folders into the
+   chat panel to insert their paths at the prompt cursor. You can edit them
+   before sending. Dropping paths leaves the workspace and scene unchanged.
 4. Describe the task, review the requested approvals and inspect the outputs.
-   Leave **Auto approve** unchecked when you want to review requests manually.
+   **Auto review** is the default. A separate model request checks each tool call and may allow,
+   ask for confirmation or deny it. An invalid or unavailable review stops execution.
+   **Manual approval** asks before tools marked for confirmation. **No approval** skips tool
+   and plan checks. All three retain the separate consent to share view images.
 
 ### Slicer Assistance and Work Modes
 
@@ -161,7 +213,7 @@ both work modes, without clearing the conversation.
 
 When a material choice is unresolved, either role can ask through the same
 question card: select an option or type an answer, then click **Continue**.
-Auto approve never answers questions. Manual editing can take place in Slicer
+Approval settings never answer questions. Manual editing can take place in Slicer
 while the caller waits; the Agent checks the edited data before using it.
 Reconnecting preserves a live pending question; restarting a backend requires
 a fresh question.
@@ -233,7 +285,7 @@ a successful tool return or a scene load as proof of a valid analysis.
 
 | Layer | Components | Role |
 | --- | --- | --- |
-| Slicer interface | 3D Slicer, Qt/PythonQt, MRML | Chat, Files, approvals and scene interaction. |
+| Slicer interface | 3D Slicer, Qt/PythonQt, MRML | Chat, path insertion, approvals and scene interaction. |
 | Local Agent service | Python, FastAPI, HTTP/SSE | Sessions, streamed events and frontend/backend communication. |
 | Model adapters | LangChain, OpenAI-compatible and Anthropic-native clients | Provider-specific model requests and tool interactions. |
 | DICOM metadata | pydicom | Read DICOM metadata in the conversion workflow. |

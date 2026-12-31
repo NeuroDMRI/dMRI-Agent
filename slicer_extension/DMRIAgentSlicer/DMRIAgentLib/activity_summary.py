@@ -137,7 +137,16 @@ def tool_review(name: str, args: Any) -> tuple[str, str]:
     args = args if isinstance(args, dict) else {}
     details = json.dumps({"tool": name, "arguments": args}, ensure_ascii=False, indent=2)
     rows = []
-    if name in {"execute_stage", "execute_slicer_stage"}:
+    if name == "slicer_case_save" or (name == "slicer_case_library" and args.get("action") == "save"):
+        rows.append(("Cases", tool_activity(name, args)))
+        for key in ("title", "case_id", "ids", "labels", "note"):
+            if args.get(key):
+                rows.append((_readable_name(key), _readable_value(args[key])))
+    elif name == "slicer_head_ct":
+        rows.append(("Source CT", str(args.get("source_id") or "")))
+        rows.append(("Create for review", _draft_names(args)))
+        rows.append(("Display", "Brain window and 3D surfaces"))
+    elif name in {"execute_stage", "execute_slicer_stage"}:
         instruction = str(args.get("instruction") or "")
         for label, key in (("Workflow", "Plan"), ("Current step", "Current"), ("Task", "Task"),
                            ("Inputs", "Inputs"), ("Outputs", "Outputs")):
@@ -147,6 +156,48 @@ def tool_review(name: str, args: Any) -> tuple[str, str]:
         if not rows:
             rows.append(("Task", instruction or "Run the proposed processing stage"))
         rows.append(("Execution", "The processing agent may run multiple tools for this stage."))
+    elif name == "slicer_module":
+        operation = str(args.get("module"))
+        effects = {
+            "Volumes": "Apply the CT brain window and locate a possible focus for review.",
+            "SegmentEditor": ("Create a separate translucent skull preview." if args.get("target")=="skull"
+                              else "Create a red high-density candidate. Manual verification is required."),
+            "SegmentStatistics": "Measure draft voxels and volume in mL.",
+        }
+        rows.append((tool_activity(name, args), effects.get(operation, "Review module operation.")))
+    elif name == "slicer_grow":
+        stage = args.get("stage")
+        effect = {"preview": "Preview target and background growth. No draft change.",
+                  "refine": "Update the temporary preview with extra strokes.",
+                  "apply": "Add the reviewed candidate to the draft. One undo.",
+                  "discard": "Drop the temporary preview."}
+        rows.append((tool_activity(name, args), effect.get(stage, "Check seed operation.")))
+        for key in ("scope", "radius_mm", "locality"):
+            if args.get(key) is not None:
+                rows.append((_readable_name(key), _readable_value(args[key])))
+    elif name == "slicer_batch":
+        rows.append(("Draft batch", "One mask checkpoint. Display changes are separate."))
+        for index, step in enumerate(args.get("steps") or [], start=1):
+            rows.append((f"Step {index}", _readable_value(step)))
+    elif name in {"slicer_edit", "slicer_view"}:
+        operation = tool_activity(name, args)
+        if args.get("radius_mm") is not None:
+            operation += f" · {args['radius_mm']} mm radius"
+        effects = {
+            "threshold": "Replace the draft on the entire background volume using inclusive raw values.",
+            "keep_component": "Remove all other 3D components from this draft.",
+            "paint": "Add one layer along the marked path.",
+            "erase": "Erase one layer along the marked path.",
+            "polygon": "Fill the marked contour on one layer.",
+            "erase_polygon": "Erase inside the marked contour on one layer.",
+            "undo": "Restore the previous draft mask. Display settings stay as they are.",
+        }
+        action = str(args.get("action"))
+        effect = effects.get(action, "Change the Slicer display only.")
+        rows.append((operation, effect))
+        for key, value in args.items():
+            if key not in {"frame", "action", "radius_mm", "start", "end"} and value is not None:
+                rows.append((_readable_name(key), _readable_value(value)))
     else:
         if name == "view_image":
             rows.append(("Image sharing", "Send this image or crop to the currently selected model for visual review."))
@@ -191,8 +242,46 @@ def review_html(summary: str) -> str:
     return "".join(blocks)
 
 
+def _draft_names(args):
+    labels = {"skull": "颅骨", "hematoma_candidate": "血肿候选区"}
+    targets = args.get("targets")
+    if not isinstance(targets, list):
+        return str(targets or "")
+    return "、".join(labels.get(str(t), str(t)) for t in targets)
+
+
 def tool_activity(name: str, args: Any) -> str:
     args = args if isinstance(args, dict) else {}
+    if name == "slicer_head_ct":
+        return "头颅 CT 三维重建 · " + _draft_names(args)
+    if name in {"slicer_case_library", "slicer_case_save", "slicer_case_load"}:
+        action = args.get("action") if name == "slicer_case_library" else name.rsplit("_", 1)[1]
+        if action == "save":
+            ids = args.get("ids")
+            scope = "Entire scene including hidden data" if ids is None else f"{len(ids)} selected + transforms"
+            mode = "New revision" if args.get("case_id") else "New case"
+            return f"Cases · save · {mode} · {scope} · MRB"
+        if action == "load":
+            return "Cases · load · Import revision as a copy" if not args.get("ids") else "Cases · load selection"
+        return "Cases · " + str(action or "Library")
+    if name == "slicer_case":
+        topic = args.get("section") or args.get("figure") or args.get("query")
+        return f"Slicer Cases · {_short(str(topic or 'Index'), 80)}"
+    if name == "slicer_manual":
+        topic = args.get("section") or args.get("module") or args.get("figure") or args.get("query")
+        return f"Slicer Manual · {_short(str(topic or 'Index'), 80)}"
+    if name == "slicer_module":
+        return " · ".join(str(x) for x in (args.get("module"), args.get("target")) if x)
+    if name == "slicer_observe":
+        return f"Inspect {args.get('view', 'Red')} view"
+    if name == "slicer_grow":
+        return f"Grow from seeds · {args.get('stage', '')}"
+    if name == "slicer_batch":
+        return "Draft · " + " → ".join(_readable_name(str(step.get("action", "")))
+                                       for step in args.get("steps") or [] if isinstance(step, dict))
+    if name in {"slicer_view", "slicer_edit"}:
+        target = "Display" if name == "slicer_view" else "Draft"
+        return f"{target} · {_readable_name(str(args.get('action', '')))}"
     if name in {"execute_stage", "execute_slicer_stage"}:
         instruction = str(args.get("instruction") or "")
         stage = _field(instruction, "Current") or _field(instruction, "Task")

@@ -57,7 +57,8 @@ class CreateSessionRequest(ChatSettingsRequest):
 
 class MessageRequest(ChatSettingsRequest):
     text: str
-    mode: Literal["execute", "plan"] = "execute"
+    response_language: Literal["auto", "zh-CN", "en"] = "auto"
+    mode: Literal["execute", "plan", "computer", "hybrid"] = "execute"
     protocol_ids: list[str] = Field(default_factory=list)
     turn_id: str | None = Field(default=None, min_length=1, max_length=128)
     work_mode: Literal["single", "multi"] | None = None
@@ -137,7 +138,7 @@ class ServiceLeaseHeartbeatRequest(BaseModel):
     ttl_seconds: int = Field(default=20, ge=5, le=120)
 
 
-VALID_COMMANDS = {"compress", "clear", "cancel", "auto_approve_on", "auto_approve_off"}
+VALID_COMMANDS = {"compress", "clear", "cancel", "auto_approve_on", "auto_approve_off", "auto_review_on", "revoke_view_sharing"}
 
 
 def _http_error(exc: Exception) -> HTTPException:
@@ -218,7 +219,7 @@ def create_app(
                     clear_service_descriptor(os.getpid())
             await service.shutdown()
 
-    app = FastAPI(title="dMRI-Agent Service", version=PROJECT_VERSION, lifespan=lifespan)
+    app = FastAPI(title="SlicerAgent Service", version=PROJECT_VERSION, lifespan=lifespan)
     app.state.session_manager = service
     app.state.service_lease_manager = leases
     app.add_middleware(
@@ -596,6 +597,7 @@ def create_app(
                 session_id,
                 {
                     "text": request.text,
+                    "response_language": request.response_language,
                     "mode": request.mode,
                     "protocol_ids": protocol_ids,
                     "work_mode": request.work_mode,

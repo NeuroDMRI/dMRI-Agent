@@ -168,8 +168,9 @@ def request_executor_tool_approval(
     args: Mapping[str, Any],
     *,
     channel_root: str | Path | None = None,
+    dangerous: bool = True,
 ) -> bool:
-    """Ask the parent Agent process to approve one dangerous executor tool call."""
+    """Ask the parent Agent process to authorize one executor tool call."""
 
     configured = channel_root or os.environ.get(EXECUTOR_APPROVAL_DIR_ENV)
     if not configured:
@@ -191,6 +192,7 @@ def request_executor_tool_approval(
             {
                 "request_id": request_id,
                 "executor_call_id": str(call_id),
+                "dangerous": dangerous,
                 "name": str(name),
                 "args": dict(args),
                 "requested_at": time.time(),

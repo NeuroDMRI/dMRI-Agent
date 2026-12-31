@@ -31,6 +31,48 @@ ARTIFACT_KEY = "dmri_images"
 ARCHIVED_KEY = "dmri_images_archived"
 OFFLOADED_KEY = "dmri_offloaded_images"
 
+# Each service session runs a separate agent process. Live views must never use
+# the persistent image store, including when compacting or restoring history.
+_live_frames: dict[str, bytes] = {}
+
+
+def clear_live_frames() -> None:
+    _live_frames.clear()
+
+
+def live_frame(png: bytes, capture: dict) -> ImageObservation:
+    return _volatile_image(png, capture)
+
+
+def case_figure(data: bytes, number: str, label: str) -> ImageObservation:
+    """Project one packaged teaching illustration. Never assign live scene coordinates."""
+    return _volatile_image(data, {
+        "view": "case-reference", "figure": number, "label": label,
+        "source": "SLICER_CASES textbook, not the current patient or an actionable view",
+    }, textbook=True)
+
+
+def _volatile_image(raw: bytes, capture: dict, *, textbook: bool = False) -> ImageObservation:
+    if not vision_enabled() or len(raw) > MAX_FILE_BYTES:
+        raise ValueError("Live view unavailable")
+    with Image.open(io.BytesIO(raw)) as img:
+        formats = ("PNG", "JPEG") if textbook else ("PNG",)
+        if textbook:
+            capture = dict(capture, width=img.width, height=img.height)
+        if (img.format not in formats or img.width * img.height > MAX_PIXELS
+                or img.size != (capture["width"], capture["height"])):
+            raise ValueError("Invalid viewport capture")
+        img.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+        data = _png(img.convert("RGB"))
+        width, height = img.size
+    asset_id = hashlib.sha256(data).hexdigest()
+    _live_frames.pop(asset_id, None)
+    _live_frames[asset_id] = data
+    while len(_live_frames) > MAX_REQUEST_IMAGES:
+        del _live_frames[next(iter(_live_frames))]
+    return ImageObservation({"asset_id": asset_id, "volatile": True, "capture": capture,
+                             "media_type": "image/png", "width": width, "height": height, "bytes": len(data)})
+
 
 def image_capable(model: str, base_url: str, declared: bool | None = None) -> bool:
     """Unknown routes require an explicit profile declaration; never switch models."""
@@ -167,6 +209,11 @@ def image_refs(message: BaseMessage) -> list[dict]:
     return [v for v in values if isinstance(v, dict)] if isinstance(values, list) else []
 
 
+def _manual_figure(ref: dict) -> bool:
+    capture = ref.get("capture")
+    return isinstance(capture, dict) and capture.get("view") in ("manual-reference", "case-reference")
+
+
 def active_image_occurrences(messages: list[BaseMessage]) -> set[tuple[int, int]]:
     """Only recent evidence in this user turn may consume image tokens."""
     if not vision_enabled():
@@ -186,6 +233,9 @@ def active_image_occurrences(messages: list[BaseMessage]) -> set[tuple[int, int]
         if msg.additional_kwargs.get(ARCHIVED_KEY) or replies >= MAX_IMAGE_REPLIES:
             continue
         for j, ref in reversed(list(enumerate(image_refs(msg)))):
+            # A static guide illustration is only for the requesting model step.
+            if replies and _manual_figure(ref):
+                continue
             if j in msg.additional_kwargs.get(OFFLOADED_KEY, []):
                 continue
             identity = ref.get("asset_id")
@@ -249,6 +299,12 @@ def _image_bytes(ref: dict) -> bytes:
     asset_id = ref.get("asset_id", "")
     if not isinstance(asset_id, str) or not re.fullmatch(r"[0-9a-f]{64}", asset_id):
         raise ValueError("Invalid image identity")
+    if ref.get("volatile"):
+        if asset_id not in _live_frames:
+            if _manual_figure(ref):
+                raise ValueError("Illustration expired. Request it again from the same reference tool if needed.")
+            raise ValueError("Live frame expired. Call slicer_observe again.")
+        return _live_frames[asset_id]
     path = image_store() / (asset_id + ".png")
     if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
         raise ValueError("Saved image is missing or oversized; capture/view it again")
@@ -287,8 +343,11 @@ def project_images(messages: list[BaseMessage], model: str, base_url: str) -> li
                 label = {k: ref.get(k) for k in ("asset_id", "original_path", "observed_at")}
             elif not capable:
                 status = "unavailable: active model route does not declare image input"
+            elif (i, j) not in active and _manual_figure(ref):
+                status = "Reference illustration omitted. Request with the original tool if needed."
             elif (i, j) not in active:
-                status = "offloaded; pixels are not included. Use view_image on original_path if needed"
+                status = ("Expired view. Use slicer_observe to get fresh pixels." if ref.get("volatile")
+                          else "offloaded; pixels are not included. Use view_image on original_path if needed")
                 label = {k: ref.get(k) for k in ("asset_id", "original_path", "observed_at", "crop")}
             else:
                 try:

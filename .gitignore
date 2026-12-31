@@ -49,3 +49,10 @@ audit_reports/
 *.swo
 .idea/
 .vscode/
+
+# Local Slicer scenes and caches
+*.mrb
+*.mrml
+*.sqlite*
+*.pfx
+*.cer

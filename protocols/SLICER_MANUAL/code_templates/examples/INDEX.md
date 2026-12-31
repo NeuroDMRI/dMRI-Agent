@@ -7,6 +7,7 @@ Load one matching case, not this directory. Skip cases when the operation is cle
 
 | Planning question | Illustration | Reusable pattern |
 |---|---|---|
+| What can run in one local call? | [CT 草稿与复核点](ct-draft.md) (`code_templates/examples/ct-draft.md`) | Separate deterministic steps from visual decisions |
 | How does a named-region request become a processing plan? | [Fibers through a region, illustrated with CC](region-fibers.md) (`code_templates/examples/region-fibers.md`) | Resolve relationship, existing inputs, missing dependencies and acceptance |
 | How do several display requests combine? | [Slice planes and 3D presentation](view-presentation.md) (`code_templates/examples/view-presentation.md`) | Map each requested effect to view state; preserve quantitative data |
 | Does helping with a module mean running it? | [Prepare a module without computing](prepare-module.md) (`code_templates/examples/prepare-module.md`) | Separate explanation, opening, preparation and execution |

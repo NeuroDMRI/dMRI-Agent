@@ -47,6 +47,13 @@ from backend.stage_guard import validate_stage_result_evidence
 from backend.task_routing import is_slicer_instruction
 from backend.truncation import TruncationPolicy, formatted_truncate_text
 from backend.image_observations import view_image
+from backend.slicer_manual import slicer_manual
+from backend.tractcloud_tool import bundle_for_model, slicer_bundle
+from backend.slicer_cases import slicer_case
+from backend.case_library import (
+    HeadCTInput, slicer_head_ct,
+    LoadCaseInput, SaveCaseInput, slicer_case_library, slicer_case_load, slicer_case_save,
+)
 from backend.request_controls import vision_enabled
 from backend.user_input import request_user_input, current_user_input_handler
 from backend.slicer_tools import (
@@ -66,6 +73,7 @@ TOOL_ACCESS_CONFIG = resolve_project_path(
 class ToolSpec:
     tool: StructuredTool
     dangerous: bool = False
+    model_output: Callable[[str], str] | None = None
 
 
 def _get_agent_role() -> str:
@@ -128,6 +136,12 @@ def load_protocol_resource(name: str, relative_path: str) -> str:
         return "[error] invalid protocol resource path"
     if not target.exists() or not target.is_file():
         return f"[error] protocol resource not found: {relative_path}"
+    if target.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+        if protocol_root.name == "SLICER_CASES" and target.parent == protocol_root / "code_templates/figures":
+            return f'Textbook illustration only. For pixels request slicer_case(figure="{target.stem}").'
+        if protocol_root.name == "SLICER_MANUAL" and target.parent == protocol_root / "code_templates/figures":
+            return f'Manual illustration only. For pixels request slicer_manual(figure="{target.stem}").'
+        return "[error] This tool reads text resources only. Use view_image if the illustration is needed."
     content = target.read_text(encoding="utf-8")
     return f"Protocol resource absolute path: {target}\n\n{content}"
 
@@ -497,6 +511,8 @@ def run_vlm_tract_qc(
     out_md: Optional[str] = None,
     workdir: Optional[str] = None,
 ) -> str:
+    if not vision_enabled():
+        return json.dumps({"summary": "[error] Vision disabled", "output_paths": []})
     img_list = _normalize_list(images)
     if not img_list:
         return json.dumps(
@@ -1304,6 +1320,13 @@ def build_tools(
                          "Call alone: companion tools in the same batch are deferred. "
                          "Use for method/cost/data ambiguity or a manual-edit handoff; not routine approvals."),
         )),
+        ToolSpec(StructuredTool.from_function(slicer_manual)),
+        ToolSpec(StructuredTool.from_function(slicer_case)),
+        ToolSpec(StructuredTool.from_function(slicer_head_ct, args_schema=HeadCTInput), dangerous=True),
+        ToolSpec(StructuredTool.from_function(slicer_case_library), dangerous=True),
+        ToolSpec(StructuredTool.from_function(slicer_case_save, args_schema=SaveCaseInput), dangerous=True),
+        ToolSpec(StructuredTool.from_function(slicer_case_load, args_schema=LoadCaseInput), dangerous=True),
+        ToolSpec(StructuredTool.from_function(slicer_bundle), dangerous=True, model_output=bundle_for_model),
         ToolSpec(
             tool=StructuredTool.from_function(
                 func=list_protocols,
@@ -1325,8 +1348,8 @@ def build_tools(
                 func=load_protocol_resource,
                 name="load_protocol_resource",
                 description=(
-                    "Load a bundled resource from code_templates and return its executable absolute "
-                    "path plus content. Use relative_path like "
+                    "Read a bundled text resource from code_templates and return its absolute "
+                    "path and content. For focused SLICER_MANUAL lookups use slicer_manual. Use relative_path like "
                     "'code_templates/brain_mask_median_otsu.py'."
                 ),
             ),
@@ -1440,7 +1463,7 @@ def build_tools(
                 func=run_vlm_tract_qc,
                 name="run_vlm_tract_qc",
                 description=(
-                    "Executor-only. Run the VLM tract QC script with rendered images and "
+                    "Executor-only. After reconstruction, inspect existing rendered tract images and "
                     "return the report path. Provide `images` (list of PNG/JPG paths) and "
                     "optional `out_md`."
                 ),
@@ -1483,7 +1506,7 @@ def build_tools(
                 name="mcp_slicer_list_nodes",
                 description=(
                     "List MRML nodes via the Slicer Web Server API. "
-                    "Based on mcp-slicer list_nodes behavior. "
+                    "Default names includes DWI shell summary, DWI, fiber bundle and labelmap IDs in tractography scenes. "
                     "Supports filter_type: names|ids|properties and optional class/name/id filters. "
                     "Prefer `names` or `ids` for broad scene introspection. "
                     "`properties` is for targeted inspection only and should be used with class/name/id filters. "
@@ -1566,7 +1589,9 @@ def build_tools(
                     "(module type, compact CLI schema, and optional logic methods), and action='run' "
                     "to execute with structured inputs/outputs/parameters. "
                     "Supports routing mode auto|cli|logic and optional method/methodArgs for logic modules. "
-                    "Prefer passing scene node IDs (`node:<vtkMRML...ID>`) for inputs/outputs. "
+                    "Use node:<actual-MRML-ID> for existing nodes (never a display name). "
+                    "For new CLI outputs omit the output to infer its type or use new:ScalarVolume "
+                    "for a baseline and new:LabelMapVolume for a label mask. Read back returned IDs. "
                     "For file-like CLI parameters, node inputs are automatically staged to temporary files when needed. "
                     "Supports structured DICOM diffusion import through `module='DICOM'` with "
                     "`inputs.dicomDirectory=<folder>` in the active Slicer session. "
@@ -1662,7 +1687,8 @@ def build_tools(
         allowed = set(_allowed_tools_for_role(config, role))
         if allowed:
             tools = [spec for spec in tools if spec.tool.name in allowed]
-    return {spec.tool.name: spec for spec in tools if spec.tool.name != "view_image" or vision_enabled()}
+    hidden = set() if vision_enabled() else {"view_image", "run_vlm_tract_qc"}
+    return {spec.tool.name: spec for spec in tools if spec.tool.name not in hidden}
 _EXEC_SESSIONS: Dict[str, Any] = {}
 _EXEC_SESSIONS_LOCK = threading.Lock()
 

@@ -2,8 +2,15 @@
 
 Project-owned code is covered by the [MIT License](LICENSE). This file records upstream sources and separate third-party terms.
 
+The SLICER_CASES collection includes adapted workflows and selected original
+illustrations from the project authors' Chinese 3D Slicer 5.6.2 tutorial.
+The [casebook source map](protocols/SLICER_CASES/code_templates/source-map.json)
+records their provenance and checksums. The book and its illustrations retain
+their original copyright. The software license covers the project code.
+
 | Source | Scope in this repository | Upstream terms / status |
 |---|---|---|
+| [3D Slicer](https://www.slicer.org/) | The four Segment Editor panel screenshots in `protocols/SLICER_MANUAL/code_templates/figures/` show 3D Slicer 5.12.3 with synthetic data. The module pages link to their upstream documentation. | [Slicer license and notices](https://github.com/Slicer/Slicer/blob/main/License.txt). |
 | [mcp-slicer — zhaoyouj](https://github.com/zhaoyouj/mcp-slicer/tree/3991aa350e3a2f3322e5dbe64e2d57d249409491) | `backend/slicer_tools.py` and `backend/slicer_transport.py` identify its Slicer tool behavior as adapted from this project. | The [reviewed project metadata](https://github.com/zhaoyouj/mcp-slicer/blob/3991aa350e3a2f3322e5dbe64e2d57d249409491/pyproject.toml) declares MIT. No separate license/copyright file was found in that snapshot. Confirm the original material and required notice with its author before public distribution. |
 | [Qwen Code — QwenLM](https://github.com/QwenLM/qwen-code) | Context-compression design reference; no Qwen Code runtime is bundled. | [Apache-2.0](https://github.com/QwenLM/qwen-code/blob/main/LICENSE). |
 | [Codex — OpenAI](https://github.com/openai/codex) | Historical file-tool and output comments identify Codex-style behavior. The exact source revision and derivation scope were not recorded. | [Apache-2.0](https://github.com/openai/codex/blob/main/LICENSE). This reference does not establish that the retained Python implementation is an independently verified adaptation. |
@@ -22,3 +29,11 @@ No package license should be inferred solely from this project's distribution no
 ## External software and data
 
 3D Slicer, SlicerDMRI, FSL, FreeSurfer, external algorithms, atlases, datasets and model weights are separate software or data. They are not bundled by this release, and their use or redistribution requires the relevant upstream permissions. Protocol command templates do not grant rights to those resources.
+
+## Optional TractCloud runtime
+
+The optional CPU integration calls [SlicerDMRI TractCloud](https://github.com/SlicerDMRI/TractCloud)
+from a separate environment. The SlicerAgent archive does not redistribute its code,
+trained weights or training archive. See the upstream [license](https://github.com/SlicerDMRI/TractCloud/blob/94de6275d07d7b5eeb50e4cd4d6e85fde29d5fb0/LICENSE)
+and the project's publication and data attribution guidance. Only the model, configuration
+and HCP reference center are retained from the two v1.0.0 asset archives during setup.

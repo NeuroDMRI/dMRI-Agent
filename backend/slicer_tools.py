@@ -16,6 +16,7 @@ from backend.slicer_transport import (
     _execute_python_via_mcp as _execute_python_via_mcp,
 )
 
+import hashlib
 import json
 import os
 import time
@@ -26,6 +27,7 @@ from typing import Any, Optional
 import requests
 
 from backend.path_mapping import map_host_to_container
+from backend.tractography_loader import build_load_script, load_receipt
 from backend.platform import secure_path, state_home
 from backend.truncation import TruncationPolicy, formatted_truncate_text
 
@@ -139,6 +141,7 @@ _LONG_RUNNING_EXEC_HINTS = (
     "for ",
     "while ",
     "slicer.cli.runsync(",
+    "select_fibers(",
     "slicer.cli.run(",
 )
 
@@ -448,6 +451,21 @@ else:
     _dmri_explicit = None
 _dmri_has_explicit = bool(_dmri_has_explicit_local or _dmri_has_explicit_global)
 
+# A malformed return object can otherwise make a completed edit look like a
+# transport failure and cause the agent to repeat it.
+_dmri_code_completed = _dmri_error is None
+if _dmri_has_explicit:
+    import json as _dmri_json
+    try:
+        _dmri_json.dumps(_dmri_explicit, allow_nan=False)
+    except (TypeError, ValueError, OverflowError, RecursionError) as _dmri_exc:
+        _dmri_explicit = None
+        if _dmri_code_completed:
+            _dmri_error = (
+                "Code ran but __execResult is not JSON-compatible. Do not repeat edits. "
+                "Read back the current scene using JSON values and string keys. " + str(_dmri_exc)
+            )
+
 if _dmri_error is not None:
     _dmri_final_exec_result = {{
         "ok": False,
@@ -488,6 +506,7 @@ if _dmri_global_had_exec_result:
     globals()["__execResult"] = _dmri_prev_exec_result
 elif "__execResult" in globals():
     del globals()["__execResult"]
+_dmri_final_exec_result["code_completed"] = _dmri_code_completed
 __execResult = _dmri_final_exec_result
 """
 
@@ -509,6 +528,48 @@ def _dedupe_sequence(values: list[Any]) -> list[Any]:
 
 def _is_noise_by_name(node_name: str) -> bool:
     return node_name.strip() in SYSTEM_NAME_EXACT_BLOCKLIST
+
+
+def _dwi_summary(record: dict) -> dict:
+    """NRRD gradient rows include baselines. Report the disjoint counts explicitly."""
+    summary = {}
+    total, baseline = record.get("Components"), record.get("BaselineCountBelow100")
+    if type(total) is int and total > 0:
+        summary["volumes_total"] = total
+        if type(baseline) is int and 0 <= baseline <= total:
+            summary["baseline_volumes_b_lt_100"] = baseline
+            summary["diffusion_weighted_volumes"] = total - baseline
+        if "GradientCount" in record and record["GradientCount"] != total:
+            summary["gradient_count_mismatch"] = True
+    if "DiffusionBValueRange" in record:
+        summary["diffusion_b_range"] = record["DiffusionBValueRange"]
+    if record.get("ParentTransformNodeID"):
+        summary["parent_transform_id"] = record["ParentTransformNodeID"]
+    return summary
+
+
+def _tract_listing(payload: dict, keys) -> str:
+    """Keep names and their ID records intact even for large or duplicate groups."""
+    data = _sanitize_scene_value(payload)
+    budget = _TRUNCATION_POLICY.byte_budget()
+    while True:
+        raw = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        if len(raw.encode("utf-8")) <= budget:
+            return raw
+        rows = max([len(data["nodes"]), *(len(data.get(key, [])) for key in keys)])
+        if not rows:
+            return _json_error("Node listing exceeds token budget. Use a class or name filter.")
+        count = rows // 2
+        data["nodes"] = data["nodes"][:count]
+        if len(data["nodes"]) < data["total"]:
+            data["truncated"] = data["total"] - len(data["nodes"])
+        names = set(data["nodes"])
+        for key in keys:
+            if key in data:
+                original = data[key]
+                data[key] = [row for row in original if row["name"] in names][:count]
+                if len(original) != len(data[key]):
+                    data["hints_truncated"] = True
 
 
 def mcp_slicer_list_nodes(
@@ -548,6 +609,12 @@ def mcp_slicer_list_nodes(
     class_scope: list[str] = []
     class_warnings: list[str] = []
     endpoint = endpoint_map[filter_type]
+    tract_inputs = {
+        "vtkMRMLDiffusionWeightedVolumeNode": "dwi_volumes",
+        "vtkMRMLFiberBundleNode": "fiber_bundles",
+        "vtkMRMLLabelMapVolumeNode": "labelmaps",
+    }
+    tract_names: dict[str, set[str]] = {}
 
     try:
         # Default behavior: suppress scene noise by only listing data-bearing classes.
@@ -575,6 +642,8 @@ def mcp_slicer_list_nodes(
                     else:
                         if isinstance(class_payload, list):
                             merged_names.extend(str(item) for item in class_payload if item)
+                            if cls in tract_inputs and class_payload:
+                                tract_names[cls] = {str(item) for item in class_payload if item}
                 except Exception as cls_exc:  # noqa: BLE001
                     class_warnings.append(f"{cls}: {_redact_scene_secret(cls_exc)}")
 
@@ -625,6 +694,47 @@ def mcp_slicer_list_nodes(
         payload["nodes"] = data[:capped]
         if len(data) > capped:
             payload["truncated"] = len(data) - capped
+        visible = {
+            cls for cls, names in tract_names.items() if names.intersection(payload["nodes"])
+        }
+        if (filter_type == "names" and class_name in tract_inputs and data
+                and not include_system_nodes and not id):
+            visible.add(class_name)
+        if visible and (class_name or visible - {"vtkMRMLLabelMapVolumeNode"}):
+            # Only return paired IDs from the same MRML record, never zip
+            # independent name/ID lists (duplicate names, concurrent edits).
+            for cls, key in tract_inputs.items():
+                if cls not in visible:
+                    continue
+                try:
+                    _, records = _fetch_mrml_json("/mrml/properties", {**params, "class": cls})
+                except Exception:  # Optional hints must not break the normal listing.
+                    payload["hints_incomplete"] = True
+                    continue
+                if isinstance(records, dict):
+                    hints = []
+                    for node_id, record in records.items():
+                        if (not isinstance(record, dict) or not str(node_id).startswith(cls)
+                                or record.get("Name") not in payload["nodes"]):
+                            continue
+                        if len(hints) == capped:
+                            payload["hints_truncated"] = True
+                            break
+                        hint = {"id": node_id, "name": record["Name"]}
+                        if key == "dwi_volumes":
+                            hint.update(_dwi_summary(record))
+                        elif isinstance(record.get("SlicerAgent"), dict):
+                            metadata = record["SlicerAgent"]
+                            fields = ("dwi_id",) if key == "labelmaps" else (
+                                "kind", "lines", "source_id", "reference_id", "dwi_id",
+                                "bundle", "side", "dwi_conflict",
+                            )
+                            hint.update({field: metadata[field] for field in fields if field in metadata})
+                        hints.append(hint)
+                    payload[key] = hints
+                    if len({row["name"] for row in hints}) < len(hints):
+                        payload["duplicate_names"] = True
+            return _tract_listing(payload, tract_inputs.values())
     elif isinstance(data, dict):
         items = list(data.items())
         capped = max(1, min(int(limit), 2000))
@@ -738,7 +848,9 @@ def mcp_slicer_execute_python_code(code: str) -> str:
     if not execution_ok:
         error_payload: dict[str, Any] = {
             "ok": False,
-            "error": "Python code execution failed in Slicer",
+            "error": ("Slicer code completed but its return value was invalid"
+                      if result.get("code_completed") else "Python code execution failed in Slicer"),
+            "code_completed": bool(result.get("code_completed")),
             "detail": _truncate_text_chars(str(result.get("error") if isinstance(result, dict) else result), 3000),
             "request_url": meta.get("request_url"),
             "status_code": meta.get("status_code"),
@@ -777,113 +889,17 @@ def mcp_slicer_load_tractography(
     color: Optional[str] = None,
     line_width: float = 1.0,
 ) -> str:
-    if not path or not str(path).strip():
-        return _json_error("path is required")
-
-    if os.path.isabs(path):
-        host_path = Path(path).expanduser()
-        if not host_path.exists():
-            host_path = (Path.cwd() / path).resolve()
-        container_path = str(map_host_to_container(host_path.resolve()))
-    else:
-        container_path = str(path)
-    requested_name = str(node_name or "").strip()
-    wrapped_code = f"""
-import os
-import slicer
-import vtk
-
-tract_path = {json.dumps(container_path, ensure_ascii=True)}
-requested_name = {json.dumps(requested_name, ensure_ascii=True)}
-visible = {repr(bool(visible))}
-line_width = {float(line_width)}
-color_spec = {json.dumps(color, ensure_ascii=True)}
-
-if not os.path.exists(tract_path):
-    __execResult = {{
-        "ok": False,
-        "error": f"tractography file not found: {{tract_path}}",
-    }}
-else:
-    ext = os.path.splitext(tract_path)[1].lower()
-    if tract_path.lower().endswith(".nii.gz"):
-        ext = ".nii.gz"
-    if ext == ".vtp":
-        reader = vtk.vtkXMLPolyDataReader()
-    elif ext == ".vtk":
-        reader = vtk.vtkPolyDataReader()
-    else:
-        reader = None
-
-    if reader is None:
-        __execResult = {{
-            "ok": False,
-            "error": f"unsupported tractography extension: {{ext}}",
-            "supported": [".vtp", ".vtk"],
-        }}
-    else:
-        reader.SetFileName(tract_path)
-        reader.Update()
-        poly = reader.GetOutput()
-        if poly is None or poly.GetNumberOfLines() == 0:
-            __execResult = {{
-                "ok": False,
-                "error": "tractography file loaded but contains no fiber lines",
-                "path": tract_path,
-                "points": int(poly.GetNumberOfPoints()) if poly is not None else 0,
-                "lines": int(poly.GetNumberOfLines()) if poly is not None else 0,
-            }}
-        else:
-            target_name = requested_name or os.path.splitext(os.path.basename(tract_path))[0]
-            existing = None
-            for node in slicer.util.getNodesByClass("vtkMRMLFiberBundleNode"):
-                if node.GetAttribute("DMRIAgent.SourcePath") == tract_path or node.GetName() == target_name:
-                    existing = node
-                    break
-            fb_node = existing
-            if fb_node is None:
-                fb_node = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLFiberBundleNode", target_name)
-            fb_node.SetAndObservePolyData(poly)
-            fb_node.SetAttribute("DMRIAgent.SourcePath", tract_path)
-            if fb_node.GetDisplayNode() is None:
-                fb_node.CreateDefaultDisplayNodes()
-            display = fb_node.GetDisplayNode()
-            if display is not None:
-                display.SetVisibility(1 if visible else 0)
-                try:
-                    display.SetLineWidth(float(line_width))
-                except Exception:
-                    pass
-                if color_spec:
-                    named = {{
-                        "orange": (0.95, 0.55, 0.20),
-                        "green": (0.25, 0.72, 0.42),
-                        "blue": (0.25, 0.55, 0.95),
-                        "white": (0.95, 0.95, 0.95),
-                    }}
-                    rgb = named.get(str(color_spec).lower())
-                    if rgb is not None:
-                        display.SetColor(*rgb)
-            __execResult = {{
-                "ok": True,
-                "path": tract_path,
-                "node": {{
-                    "id": fb_node.GetID(),
-                    "name": fb_node.GetName(),
-                    "class": fb_node.GetClassName(),
-                }},
-                "points": int(poly.GetNumberOfPoints()),
-                "lines": int(poly.GetNumberOfLines()),
-                "reusedExistingNode": bool(existing is not None),
-            }}
-"""
-    ok, result, error_text, meta = _execute_python_via_mcp(
-        _wrap_python_code_with_capture(wrapped_code),
+    try:
+        code = build_load_script(path, node_name, visible, color, line_width)
+    except (TypeError, ValueError, OSError, RuntimeError) as exc:
+        return _json_error(str(exc))
+    ok, capture, error_text, meta = _execute_python_via_mcp(
+        _wrap_python_code_with_capture(code),
         timeout_sec=max(MCP_SLICER_TOOL_TIMEOUT_SEC, 60.0),
     )
     if not ok:
         return _json_error("Failed to load tractography in Slicer", detail=error_text, **meta)
-    payload = result if isinstance(result, dict) else {"ok": False, "error": "Unexpected tractography response"}
+    payload = load_receipt(capture)
     payload["tool"] = "mcp_slicer_load_tractography"
     payload["backend_route"] = "mcp_exec"
     payload["request_url"] = meta.get("request_url")
@@ -969,6 +985,7 @@ def mcp_slicer_capture_screenshot(
         "description": description,
         "view_type": view_type,
         "capture_id": capture_id,
+        "sha256": hashlib.sha256(resp.content).hexdigest(),
         "captured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "view_parameters": params,
         "request_url": public_url,
@@ -1854,6 +1871,8 @@ def _infer_output_class(param_name):
 def _infer_output_class_from_meta(param_name, param_meta):
     key = str(param_name or "").lower()
     ptype = str((param_meta or {{}}).get("type") or "").strip().lower()
+    if ptype == "label":
+        return "vtkMRMLLabelMapVolumeNode"
     if "tensor" in key:
         return "vtkMRMLDiffusionTensorVolumeNode"
     if ptype == "diffusion-weighted":
@@ -1927,6 +1946,17 @@ def _is_cli_node_like_param(param_meta, param_name=""):
 
 def _is_cli_node_output(param_meta, param_name=""):
     return _meta_channel(param_meta) == "output" and _is_cli_node_like_param(param_meta, param_name)
+
+def _check_label_output(key, meta, node):
+    # CLI can succeed with an ordinary scalar node here, but it will not
+    # behave as a label map in Slicer or in downstream modules.
+    if _meta_type(meta) != "label" or _meta_channel(meta) != "output":
+        return
+    if not hasattr(node, "IsA") or not node.IsA("vtkMRMLLabelMapVolumeNode"):
+        raise ValueError(
+            f"{{key}} requires a vtkMRMLLabelMapVolumeNode. "
+            f"Pass outputs['{{key}}']='new:LabelMapVolume' or omit that output to create it automatically."
+        )
 
 def _is_ukf_module(module_name_text):
     return str(module_name_text or "").strip().lower() == "ukftractography"
@@ -2494,6 +2524,9 @@ else:
                                 value = value.get("mrmlNodeId")
                             elif value.get("id") is not None:
                                 value = value.get("id")
+                        if is_node_output and isinstance(value, str) and value.startswith("new:"):
+                            if _meta_type(key_meta) == "label" and value not in ("new:LabelMapVolume", "new:vtkMRMLLabelMapVolumeNode"):
+                                _check_label_output(key, key_meta, None)
                         if is_node_output and isinstance(value, str) and value.startswith("node:"):
                             node_ref = value[len("node:"):].strip()
                             existing_node = slicer.mrmlScene.GetNodeByID(node_ref) if node_ref else None
@@ -2664,6 +2697,10 @@ else:
                         params[key] = out_node
                         bound_output_nodes[key] = out_node
 
+                    # Check all output binding forms, including IDs, named nodes and defaults.
+                    for key, value in params.items():
+                        _check_label_output(key, cli_meta_map.get(key), value)
+
                     # Preflight: guard against common DWI/mask geometry mismatch in SlicerDMRI tensor fitting.
                     if module_name.lower() == "dwitodtiestimation":
                         dwi_node = None
@@ -2799,7 +2836,28 @@ else:
                     pass
                 else:
                     mod = slicer.util.getModule(resolved_module_name)
-                    cli_node = slicer.cli.runSync(mod, None, params, update_display=False)
+                    # BRAINSFit links its output transform to the moving input even
+                    # with update_display=False. This changes scene geometry and
+                    # can double-transform later results. Preserve the original
+                    # link when requesting a separate resampled output.
+                    moving = None
+                    restored_input = False
+                    if resolved_module_name.casefold() == "brainsfit" and params.get("outputVolume") is not None:
+                        moving = params.get("movingVolume")
+                        if isinstance(moving, str):
+                            moving = slicer.mrmlScene.GetNodeByID(moving)
+                        if not hasattr(moving, "GetTransformNodeID"):
+                            moving = None
+                    if moving is not None:
+                        moving_parent = moving.GetTransformNodeID()
+                    try:
+                        cli_node = slicer.cli.runSync(mod, None, params, update_display=False)
+                    finally:
+                        if moving is not None and moving.GetTransformNodeID() != moving_parent:
+                            moving.SetAndObserveTransformNodeID(moving_parent)
+                            if moving.GetTransformNodeID() != moving_parent:
+                                raise RuntimeError("Could not restore the original BRAINSFit moving-volume transform")
+                            restored_input = True
                     status = int(cli_node.GetStatus()) if cli_node else None
                     ok_cli = bool(cli_node) and not bool(cli_node.GetStatus() & cli_node.ErrorsMask)
                     saved_outputs = []
@@ -2901,6 +2959,12 @@ else:
                             )
                         ),
                     }}
+                    if moving is not None:
+                        __execResult["movingInput"] = {{
+                            "id": moving.GetID(),
+                            "originalParentTransform": moving_parent,
+                            "restoredParentTransform": restored_input,
+                        }}
                     if not ok_cli:
                         classified_type, classified_retryable = _classify_cli_failure(
                             __execResult.get("error"),

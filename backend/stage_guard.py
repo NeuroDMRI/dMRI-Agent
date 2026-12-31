@@ -19,6 +19,20 @@ ACTION_REQUEST_PATTERNS = (
 )
 
 
+# Check explicit reconstruction claims separately from generic processing.
+# A how-to answer about a completed example does not assert an edit in this turn.
+_SCENE_ACTION = re.compile(r"重建|分割|分束|纤维追踪|\b(?:reconstruct|segment|reconstruction|segmentation)\b", re.I)
+_SCENE_GUIDANCE = re.compile(r"如何|怎么|怎样|教程|步骤|解释|讲解|\b(?:how|explain|tutorial|instructions)\b", re.I)
+_SCENE_CLAIM = re.compile(
+    r"(?:重建|分割|分束|纤维追踪)[^。！？\n，,]{0,36}(?:已(?:经)?完成|已成功|成功完成)"
+    r"|(?:已(?:经)?(?:成功|完成)|完成了|成功完成)[^。！？\n，,]{0,36}(?:重建|分割|分束|纤维追踪)"
+    r"|已(?:经)?(?:重建|分割|分束)"
+    r"|\b(?:reconstruction|segmentation) (?:is |was |has been )?(?:completed|succeeded|successful|complete)\b"
+    r"|\b(?:successfully|was|has been|have been|I) (?:reconstructed|segmented)\b",
+    re.I,
+)
+
+
 def _existing_path(value: str, *, cwd: Path) -> bool:
     candidate = str(value or "").strip()
     if not candidate:
@@ -83,9 +97,16 @@ def unsupported_completion_claim(
 ) -> bool:
     if not execute_mode or has_tool_evidence:
         return False
-    if not any(pattern.search(str(user_request or "")) for pattern in ACTION_REQUEST_PATTERNS):
-        return False
-    return any(pattern.search(str(text or "")) for pattern in COMPLETION_CLAIM_PATTERNS)
+    request, reply = str(user_request or ""), str(text or "")
+    if any(pattern.search(request) for pattern in ACTION_REQUEST_PATTERNS) and any(
+        pattern.search(reply) for pattern in COMPLETION_CLAIM_PATTERNS
+    ):
+        return True
+    return bool(
+        _SCENE_ACTION.search(request)
+        and not _SCENE_GUIDANCE.search(request)
+        and _SCENE_CLAIM.search(reply)
+    )
 
 
 def tool_result_is_user_rejection(output: str) -> bool:
