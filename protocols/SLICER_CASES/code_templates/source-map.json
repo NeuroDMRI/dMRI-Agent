@@ -1,0 +1,1558 @@
+{
+  "source": "Slicer-5.6.2-V5_XIELei_FinalVersion.docx",
+  "sha256": "4016a360c17d57ad82af71a73b808442efb0d5a382d3b8bd3266ae72b19cd39e",
+  "blocks": 1801,
+  "chapters": [
+    "第1章  软件简介与数据操作",
+    "第2章 三维重建与组织分割",
+    "第3章 弥散张量成像",
+    "第4章 图像配准"
+  ],
+  "cases": {
+    "1.1": {
+      "title": "认识 Slicer、安装与操作界面",
+      "original": "1.1 3D Slicer软件简介",
+      "blocks": [
+        3,
+        636
+      ],
+      "keywords": [
+        "怎么安装",
+        "汉化",
+        "中文界面",
+        "快捷键",
+        "扩展安装",
+        "安装扩展",
+        "配置要求",
+        "离线安装",
+        "数据格式",
+        "截图",
+        "十字线",
+        "看体素值",
+        "数据探针",
+        "图层",
+        "窗宽窗位",
+        "如何旋转",
+        "软件简介",
+        "首页",
+        "收藏模块",
+        "视图",
+        "布局",
+        "Slicer是什么",
+        "软件介绍",
+        "硬件",
+        "显卡",
+        "系统要求",
+        "内存",
+        "衍生产品",
+        "基于Slicer",
+        "下载安装",
+        "安装Slicer",
+        "软件下载",
+        "历史版本",
+        "语言包",
+        "设置中文",
+        "切换语言",
+        "文件格式",
+        "文件类型",
+        "界面",
+        "场景快照",
+        "模型显示",
+        "视图控件",
+        "视窗操作",
+        "鼠标操作",
+        "扩展包"
+      ],
+      "subsections": [
+        {
+          "title": "1.1.1 什么是3D Slicer",
+          "blocks": [
+            4,
+            17
+          ],
+          "keywords": [
+            "Slicer是什么",
+            "软件介绍"
+          ]
+        },
+        {
+          "title": "1.1.2 系统配置要求",
+          "blocks": [
+            18,
+            32
+          ],
+          "keywords": [
+            "配置要求",
+            "硬件",
+            "显卡",
+            "系统要求",
+            "内存"
+          ]
+        },
+        {
+          "title": "1.1.3 基于3D Slicer开发的产品",
+          "blocks": [
+            33,
+            40
+          ],
+          "keywords": [
+            "衍生产品",
+            "基于Slicer"
+          ]
+        },
+        {
+          "title": "1.1.4 软件下载及安装",
+          "blocks": [
+            41,
+            77
+          ],
+          "keywords": [
+            "下载安装",
+            "安装Slicer",
+            "软件下载",
+            "历史版本"
+          ]
+        },
+        {
+          "title": "1.1.5 3D Slicer汉化",
+          "blocks": [
+            78,
+            98
+          ],
+          "keywords": [
+            "汉化",
+            "语言包",
+            "中文界面",
+            "设置中文",
+            "切换语言"
+          ]
+        },
+        {
+          "title": "1.1.6 数据格式简介",
+          "blocks": [
+            99,
+            212
+          ],
+          "keywords": [
+            "数据格式",
+            "文件格式",
+            "文件类型"
+          ]
+        },
+        {
+          "title": "1.1.7 软件界面简介",
+          "blocks": [
+            213,
+            593
+          ],
+          "keywords": [
+            "界面",
+            "截图",
+            "收藏模块",
+            "看体素值",
+            "场景快照",
+            "图层",
+            "十字线",
+            "数据探针",
+            "模型显示",
+            "布局",
+            "视图控件",
+            "窗宽窗位"
+          ]
+        },
+        {
+          "title": "1.1.8 软件界面基础操作",
+          "blocks": [
+            594,
+            636
+          ],
+          "keywords": [
+            "安装扩展",
+            "扩展安装",
+            "快捷键",
+            "视窗操作",
+            "鼠标操作",
+            "离线安装",
+            "如何旋转",
+            "扩展包"
+          ]
+        }
+      ]
+    },
+    "1.2": {
+      "title": "获取影像与下载公开样例",
+      "original": "1.2 数据获取",
+      "blocks": [
+        637,
+        669
+      ],
+      "keywords": [
+        "样例数据",
+        "示例数据",
+        "公开样例",
+        "SampleData",
+        "MRHead",
+        "CT-MR",
+        "Brain",
+        "PACS",
+        "光盘",
+        "U盘",
+        "下载数据",
+        "缓存",
+        "样本数据",
+        "下载样例数据",
+        "数据获取",
+        "公开数据"
+      ],
+      "subsections": [
+        {
+          "title": "1.2.1 培训内容及目的",
+          "blocks": [
+            638,
+            639
+          ]
+        },
+        {
+          "title": "1.2.2 光盘刻录",
+          "blocks": [
+            640,
+            641
+          ]
+        },
+        {
+          "title": "1.2.3 U盘导出",
+          "blocks": [
+            642,
+            643
+          ]
+        },
+        {
+          "title": "1.2.4 PACS系统导出",
+          "blocks": [
+            644,
+            645
+          ]
+        },
+        {
+          "title": "1.2.5 示例数据",
+          "blocks": [
+            646,
+            669
+          ]
+        }
+      ]
+    },
+    "1.3": {
+      "title": "导入影像、保存场景与恢复工作",
+      "original": "1.3 数据导入与保存",
+      "blocks": [
+        670,
+        740
+      ],
+      "keywords": [
+        "DICOM导入",
+        "导入DICOM",
+        "拖入",
+        "加载数据",
+        "导入数据",
+        "保存数据",
+        "恢复工作",
+        "关闭场景",
+        "mrb",
+        "MRML",
+        "保存场景",
+        "NIfTI",
+        "NRRD",
+        "重新打开",
+        "保存工作区",
+        "保存进度",
+        "数据导入",
+        "导入影像",
+        "保存分割",
+        "加载DICOM",
+        "打开DICOM"
+      ],
+      "subsections": [
+        {
+          "title": "1.3.1 DICOM数据导入",
+          "blocks": [
+            671,
+            686
+          ]
+        },
+        {
+          "title": "1.3.2 NIfTI、NRRD等数据导入",
+          "blocks": [
+            687,
+            707
+          ]
+        },
+        {
+          "title": "1.3.3 数据保存与视图关闭",
+          "blocks": [
+            708,
+            740
+          ]
+        }
+      ]
+    },
+    "2.1": {
+      "title": "用体绘制观察组织并隐藏遮挡",
+      "original": "2.1 体绘制",
+      "blocks": [
+        742,
+        807
+      ],
+      "keywords": [
+        "体绘制",
+        "容积再现",
+        "体渲染",
+        "骨预设",
+        "只看颅骨",
+        "只看骨头",
+        "调透明度",
+        "传递函数",
+        "隐藏背板",
+        "不分割看三维",
+        "VolumeRendering",
+        "只想看三维",
+        "体绘图",
+        "体积渲染",
+        "三维显示",
+        "直接看骨头"
+      ],
+      "subsections": [
+        {
+          "title": "2.1.1 实现目标",
+          "blocks": [
+            744,
+            745
+          ]
+        },
+        {
+          "title": "2.1.2 数据要求",
+          "blocks": [
+            746,
+            747
+          ]
+        },
+        {
+          "title": "2.1.3 模块要求",
+          "blocks": [
+            748,
+            784
+          ]
+        },
+        {
+          "title": "2.1.4 操作要求",
+          "blocks": [
+            785,
+            807
+          ]
+        }
+      ]
+    },
+    "2.2": {
+      "title": "用图谱剥离颅骨并生成脑掩膜",
+      "original": "2.2 颅骨剥离",
+      "blocks": [
+        808,
+        865
+      ],
+      "keywords": [
+        "颅骨剥离",
+        "去头骨",
+        "去颅骨",
+        "提取大脑",
+        "去头皮",
+        "剥离颅骨",
+        "脑提取",
+        "skull",
+        "stripping",
+        "SwissSkullStripper",
+        "去掉颅骨",
+        "剥颅骨",
+        "去骨",
+        "提取脑组织",
+        "去掉头骨",
+        "去骨掩膜",
+        "去除颅骨"
+      ],
+      "subsections": [
+        {
+          "title": "2.2.1 实现目标",
+          "blocks": [
+            809,
+            811
+          ]
+        },
+        {
+          "title": "2.2.2 数据要求",
+          "blocks": [
+            812,
+            813
+          ]
+        },
+        {
+          "title": "2.2.3 模块要求",
+          "blocks": [
+            814,
+            827
+          ]
+        },
+        {
+          "title": "2.2.4 操作步骤",
+          "blocks": [
+            828,
+            865
+          ]
+        }
+      ]
+    },
+    "2.3": {
+      "title": "用去骨后的体数据展示皮质外观",
+      "original": "2.3 皮质重建",
+      "blocks": [
+        866,
+        885
+      ],
+      "keywords": [
+        "皮质重建",
+        "皮层重建",
+        "皮质体绘制",
+        "脑表面显示",
+        "显示皮质",
+        "皮层外观",
+        "重建皮质",
+        "重建皮层"
+      ],
+      "subsections": [
+        {
+          "title": "2.3.1 实现目标",
+          "blocks": [
+            867,
+            868
+          ]
+        },
+        {
+          "title": "2.3.2 数据要求",
+          "blocks": [
+            869,
+            870
+          ]
+        },
+        {
+          "title": "2.3.3 模块要求",
+          "blocks": [
+            871,
+            872
+          ]
+        },
+        {
+          "title": "2.3.4 操作步骤",
+          "blocks": [
+            873,
+            885
+          ]
+        }
+      ]
+    },
+    "2.4": {
+      "title": "从头颅 CT 重建血肿候选、统计并回读",
+      "original": "2.4 血肿三维重建",
+      "blocks": [
+        886,
+        1016
+      ],
+      "keywords": [
+        "血肿重建",
+        "重建血肿",
+        "脑出血",
+        "血肿分割",
+        "血肿体积",
+        "保留点中的那块",
+        "点选连通区",
+        "导出分割",
+        "导出labelmap",
+        "修改分割",
+        "重新编辑",
+        "重新导入掩膜",
+        "颅内血肿",
+        "hematoma",
+        "血肿",
+        "血肿三维重建",
+        "测血肿体积",
+        "量血肿体积",
+        "标签图转分割",
+        "标签转分割",
+        "重新编辑标签图",
+        "保存label"
+      ],
+      "subsections": [
+        {
+          "title": "2.4.1 实现目标",
+          "blocks": [
+            887,
+            888
+          ]
+        },
+        {
+          "title": "2.4.2 数据要求",
+          "blocks": [
+            889,
+            890
+          ]
+        },
+        {
+          "title": "2.4.3 模块要求",
+          "blocks": [
+            891,
+            924
+          ]
+        },
+        {
+          "title": "2.4.4 操作步骤",
+          "blocks": [
+            925,
+            1016
+          ]
+        }
+      ]
+    },
+    "2.5": {
+      "title": "清除头托或背板，保留目标轮廓",
+      "original": "2.5 头托（背板）去除",
+      "blocks": [
+        1017,
+        1057
+      ],
+      "keywords": [
+        "去除头托",
+        "去头托",
+        "背板",
+        "去床板",
+        "头皮重建",
+        "去除背板",
+        "去掉床板",
+        "三维剪切",
+        "去掉头托",
+        "游离块",
+        "头托",
+        "去背板",
+        "去除床板",
+        "头枕"
+      ],
+      "subsections": [
+        {
+          "title": "2.5.1 实现目标",
+          "blocks": [
+            1018,
+            1019
+          ]
+        },
+        {
+          "title": "2.5.2 数据要求",
+          "blocks": [
+            1020,
+            1021
+          ]
+        },
+        {
+          "title": "2.5.3 模块要求",
+          "blocks": [
+            1022,
+            1023
+          ]
+        },
+        {
+          "title": "2.5.4 操作步骤",
+          "blocks": [
+            1024,
+            1057
+          ]
+        }
+      ]
+    },
+    "2.6": {
+      "title": "从 CT 创建独立颅骨分割和三维表面",
+      "original": "2.6 颅骨三维重建",
+      "blocks": [
+        1058,
+        1084
+      ],
+      "keywords": [
+        "重建颅骨",
+        "颅骨重建",
+        "颅骨三维重建",
+        "颅骨分割",
+        "骨重建",
+        "头骨重建",
+        "骨骼模型",
+        "颅骨模型",
+        "skull",
+        "颅骨",
+        "头骨",
+        "做骨模型",
+        "骨分割"
+      ],
+      "subsections": [
+        {
+          "title": "2.6.1 实现目标",
+          "blocks": [
+            1059,
+            1060
+          ]
+        },
+        {
+          "title": "2.6.2 数据材料",
+          "blocks": [
+            1061,
+            1062
+          ]
+        },
+        {
+          "title": "2.6.3 模块要求",
+          "blocks": [
+            1063,
+            1064
+          ]
+        },
+        {
+          "title": "2.6.4 操作步骤",
+          "blocks": [
+            1065,
+            1084
+          ]
+        }
+      ]
+    },
+    "2.7": {
+      "title": "用比例尺估测或用两点测量距离",
+      "original": "2.7 测量工具",
+      "blocks": [
+        1085,
+        1124
+      ],
+      "keywords": [
+        "测量距离",
+        "直线距离",
+        "血肿宽度",
+        "测量长度",
+        "比例尺",
+        "测距",
+        "直尺",
+        "Ruler",
+        "Markups",
+        "Line",
+        "两点距离",
+        "量距离",
+        "量长度",
+        "量宽度",
+        "测量血肿宽度"
+      ],
+      "subsections": [
+        {
+          "title": "2.7.1 实现目标",
+          "blocks": [
+            1086,
+            1087
+          ]
+        },
+        {
+          "title": "2.7.2 数据要求",
+          "blocks": [
+            1088,
+            1089
+          ]
+        },
+        {
+          "title": "2.7.3 模块要求",
+          "blocks": [
+            1090,
+            1098
+          ]
+        },
+        {
+          "title": "2.7.4 操作步骤",
+          "blocks": [
+            1099,
+            1124
+          ]
+        }
+      ]
+    },
+    "3.1": {
+      "title": "区分 DWI 与 DTI，导入扩散序列并转换格式",
+      "original": "3.1 DTI简介与数据转换",
+      "blocks": [
+        1126,
+        1197
+      ],
+      "keywords": [
+        "DWI转换",
+        "DWI导入",
+        "扩散格式",
+        "DICOM转NRRD",
+        "导入扩散",
+        "扩散序列",
+        "弥散加权",
+        "梯度表",
+        "bvec",
+        "bval",
+        "DCM2niixGUI",
+        "FSLToNrrd",
+        "SlicerDMRI安装",
+        "DWI数据转换",
+        "DICOM转DWI",
+        "梯度转换"
+      ],
+      "subsections": [
+        {
+          "title": "3.1.1 实现目标",
+          "blocks": [
+            1133,
+            1137
+          ]
+        },
+        {
+          "title": "3.1.2 数据要求",
+          "blocks": [
+            1138,
+            1139
+          ]
+        },
+        {
+          "title": "3.1.3 模块要求",
+          "blocks": [
+            1140,
+            1162
+          ]
+        },
+        {
+          "title": "3.1.4 操作步骤",
+          "blocks": [
+            1163,
+            1197
+          ]
+        }
+      ]
+    },
+    "3.2": {
+      "title": "由 DWI 生成基线图和脑组织掩膜",
+      "original": "3.2 脑组织掩码",
+      "blocks": [
+        1198,
+        1233
+      ],
+      "keywords": [
+        "脑组织掩码",
+        "脑组织掩膜",
+        "DWI脑掩膜",
+        "大脑mask",
+        "脑mask",
+        "b0",
+        "基线图",
+        "大脑掩码",
+        "扩散掩膜",
+        "DiffusionBrainMasking",
+        "扩散脑掩膜",
+        "计算脑掩膜",
+        "DWI掩膜",
+        "大脑掩膜"
+      ],
+      "subsections": [
+        {
+          "title": "3.2.1 实现目标",
+          "blocks": [
+            1199,
+            1200
+          ]
+        },
+        {
+          "title": "3.2.2 数据要求",
+          "blocks": [
+            1201,
+            1202
+          ]
+        },
+        {
+          "title": "3.2.3 模块要求",
+          "blocks": [
+            1203,
+            1214
+          ]
+        },
+        {
+          "title": "3.2.4 操作步骤",
+          "blocks": [
+            1215,
+            1233
+          ]
+        }
+      ]
+    },
+    "3.3": {
+      "title": "在脑掩膜内拟合弥散张量",
+      "original": "3.3 计算弥散张量",
+      "blocks": [
+        1234,
+        1270
+      ],
+      "keywords": [
+        "计算弥散张量",
+        "计算扩散张量",
+        "DTI拟合",
+        "拟合张量",
+        "张量估计",
+        "DWI转DTI",
+        "计算DTI",
+        "LS",
+        "WLS",
+        "负特征值",
+        "DiffusionTensorEstimation",
+        "拟合DTI",
+        "计算张量",
+        "DTI张量"
+      ],
+      "subsections": [
+        {
+          "title": "3.3.1 实现目标",
+          "blocks": [
+            1235,
+            1236
+          ]
+        },
+        {
+          "title": "3.3.2 数据要求",
+          "blocks": [
+            1237,
+            1239
+          ]
+        },
+        {
+          "title": "3.3.3 模块要求",
+          "blocks": [
+            1240,
+            1250
+          ]
+        },
+        {
+          "title": "3.3.4 操作步骤",
+          "blocks": [
+            1251,
+            1270
+          ]
+        }
+      ]
+    },
+    "3.4": {
+      "title": "在切片上显示张量方向与图符",
+      "original": "3.4 弥散张量的可视化",
+      "blocks": [
+        1271,
+        1308
+      ],
+      "keywords": [
+        "DTI可视化",
+        "张量图符",
+        "弥散张量可视化",
+        "张量显示",
+        "方向图",
+        "方向编码图",
+        "椭球",
+        "纤维方向",
+        "Glyphs",
+        "ColorOrientation",
+        "张量的可视化",
+        "显示张量",
+        "DTI方向图"
+      ],
+      "subsections": [
+        {
+          "title": "3.4.1 实现目标",
+          "blocks": [
+            1272,
+            1273
+          ]
+        },
+        {
+          "title": "3.4.2 数据要求",
+          "blocks": [
+            1274,
+            1275
+          ]
+        },
+        {
+          "title": "3.4.3 模块要求",
+          "blocks": [
+            1276,
+            1292
+          ]
+        },
+        {
+          "title": "3.4.4 操作步骤",
+          "blocks": [
+            1293,
+            1308
+          ]
+        }
+      ]
+    },
+    "3.5": {
+      "title": "生成 FA 或 MD 标量图，叠加并测值",
+      "original": "3.5 FA图及标量测量",
+      "blocks": [
+        1309,
+        1337
+      ],
+      "keywords": [
+        "计算FA",
+        "FA图",
+        "生成FA",
+        "FA值",
+        "MD图",
+        "MD值",
+        "计算MD",
+        "标量测量",
+        "平均扩散率",
+        "平均弥散系数",
+        "各向异性分数",
+        "FA测量",
+        "FA叠加",
+        "DiffusionTensorScalarMaps",
+        "FA和MD",
+        "MD测量",
+        "生成MD",
+        "弥散标量"
+      ],
+      "subsections": [
+        {
+          "title": "3.5.1 实现目标",
+          "blocks": [
+            1310,
+            1311
+          ]
+        },
+        {
+          "title": "3.5.2 数据要求",
+          "blocks": [
+            1312,
+            1313
+          ]
+        },
+        {
+          "title": "3.5.3 模块要求",
+          "blocks": [
+            1314,
+            1321
+          ]
+        },
+        {
+          "title": "3.5.4 操作步骤",
+          "blocks": [
+            1322,
+            1337
+          ]
+        }
+      ]
+    },
+    "3.6": {
+      "title": "以全脑掩膜播种并生成流线束",
+      "original": "3.6 大脑纤维束成像",
+      "blocks": [
+        1338,
+        1419
+      ],
+      "keywords": [
+        "全脑纤维",
+        "全脑追踪",
+        "全脑跟踪",
+        "大脑纤维束成像",
+        "全脑纤维束重建",
+        "白质纤维追踪",
+        "TractographySeeding",
+        "FiberBundle",
+        "种子间距",
+        "全脑流线",
+        "全脑播种"
+      ],
+      "subsections": [
+        {
+          "title": "3.6.1 实现目标",
+          "blocks": [
+            1339,
+            1340
+          ]
+        },
+        {
+          "title": "3.6.2 数据要求",
+          "blocks": [
+            1341,
+            1343
+          ]
+        },
+        {
+          "title": "3.6.3 模块要求",
+          "blocks": [
+            1344,
+            1361
+          ]
+        },
+        {
+          "title": "3.6.4 操作步骤",
+          "blocks": [
+            1362,
+            1419
+          ]
+        }
+      ]
+    },
+    "3.7": {
+      "title": "绘制胼胝体 ROI 并从中追踪流线",
+      "original": "3.7 胼胝体纤维束成像",
+      "blocks": [
+        1420,
+        1456
+      ],
+      "keywords": [
+        "胼胝体",
+        "胼胝体纤维",
+        "胼胝体追踪",
+        "胼胝体纤维束成像",
+        "胼胝体ROI",
+        "局部纤维追踪",
+        "FA-label",
+        "corpuscallosum",
+        "胼胝体播种"
+      ],
+      "subsections": [
+        {
+          "title": "3.7.1 实现目标",
+          "blocks": [
+            1421,
+            1422
+          ]
+        },
+        {
+          "title": "3.7.2 数据要求",
+          "blocks": [
+            1423,
+            1425
+          ]
+        },
+        {
+          "title": "3.7.3 模块要求",
+          "blocks": [
+            1426,
+            1427
+          ]
+        },
+        {
+          "title": "3.7.4 操作步骤",
+          "blocks": [
+            1428,
+            1456
+          ]
+        }
+      ]
+    },
+    "4.1": {
+      "title": "用 Transforms 手动对齐 T1 与 CT",
+      "original": "4.1 手动配准",
+      "blocks": [
+        1461,
+        1520
+      ],
+      "keywords": [
+        "手动配准",
+        "手工配准",
+        "粗配准",
+        "手动对齐",
+        "初始配准",
+        "平移旋转",
+        "初始变换",
+        "刚性预对齐",
+        "Transforms",
+        "手动调整T1",
+        "手动配准CT",
+        "粗对齐"
+      ],
+      "subsections": [
+        {
+          "title": "4.1.1 实现目标",
+          "blocks": [
+            1462,
+            1463
+          ]
+        },
+        {
+          "title": "4.1.2 数据要求",
+          "blocks": [
+            1464,
+            1465
+          ]
+        },
+        {
+          "title": "4.1.3 模块要求",
+          "blocks": [
+            1466,
+            1476
+          ]
+        },
+        {
+          "title": "4.1.4 操作步骤",
+          "blocks": [
+            1477,
+            1520
+          ]
+        }
+      ]
+    },
+    "4.2": {
+      "title": "自动配准 CT 与 T1，选择 BRAINS 或 Elastix",
+      "original": "4.2 自动配准",
+      "blocks": [
+        1521,
+        1591
+      ],
+      "keywords": [
+        "自动配准",
+        "CT和MR配准",
+        "T1配准到CT",
+        "CT和T1配准",
+        "MR配准",
+        "CT配准",
+        "图像配准",
+        "刚体配准",
+        "BRAINSFit",
+        "Elastix",
+        "多模态配准",
+        "CT和MRI配准",
+        "多模态自动配准",
+        "刚性配准",
+        "配准到CT",
+        "CT与T1配准"
+      ],
+      "subsections": [
+        {
+          "title": "4.2.1 实现目标",
+          "blocks": [
+            1522,
+            1523
+          ]
+        },
+        {
+          "title": "4.2.2 数据要求",
+          "blocks": [
+            1524,
+            1525
+          ]
+        },
+        {
+          "title": "4.2.3 模块要求",
+          "blocks": [
+            1526,
+            1558
+          ]
+        },
+        {
+          "title": "4.2.4 操作步骤",
+          "blocks": [
+            1559,
+            1591
+          ]
+        }
+      ]
+    },
+    "4.3": {
+      "title": "用成对标志点配准并检查残差",
+      "original": "4.3 标点配准",
+      "blocks": [
+        1592,
+        1651
+      ],
+      "keywords": [
+        "标点配准",
+        "标志点配准",
+        "地标配准",
+        "成对点",
+        "关键点配准",
+        "LandmarkRegistration",
+        "交互配准",
+        "特征点配准",
+        "成对标志点",
+        "点配准",
+        "对应点",
+        "标记配准"
+      ],
+      "subsections": [
+        {
+          "title": "4.3.1 实现目标",
+          "blocks": [
+            1593,
+            1594
+          ]
+        },
+        {
+          "title": "4.3.2 数据要求",
+          "blocks": [
+            1595,
+            1596
+          ]
+        },
+        {
+          "title": "4.3.3 模块要求",
+          "blocks": [
+            1597,
+            1637
+          ]
+        },
+        {
+          "title": "4.3.4 操作步骤",
+          "blocks": [
+            1638,
+            1651
+          ]
+        }
+      ]
+    },
+    "4.4": {
+      "title": "调正头颅 CT 中线，区分手动旋转与 AC–PC 定向",
+      "original": "4.4 中线调正",
+      "blocks": [
+        1652,
+        1800
+      ],
+      "keywords": [
+        "中线调正",
+        "中线调整",
+        "中线校正",
+        "中线矫正",
+        "头歪了",
+        "头位校正",
+        "扶正",
+        "调正CT",
+        "OM线",
+        "ACPC",
+        "AC-PC",
+        "前后联合",
+        "头颅摆正",
+        "摆正CT",
+        "中线",
+        "调正中线",
+        "调整中线",
+        "校正中线",
+        "把头摆正",
+        "头摆正",
+        "校正头位",
+        "头颅中线",
+        "对正",
+        "颅脑中线",
+        "校正头颅",
+        "定向ACPC"
+      ],
+      "subsections": [
+        {
+          "title": "4.4.1 实现目标",
+          "blocks": [
+            1653,
+            1654
+          ]
+        },
+        {
+          "title": "4.4.2 数据要求",
+          "blocks": [
+            1655,
+            1656
+          ]
+        },
+        {
+          "title": "4.4.3 模块要求",
+          "blocks": [
+            1657,
+            1699
+          ]
+        },
+        {
+          "title": "4.4.4 操作步骤",
+          "blocks": [
+            1700,
+            1800
+          ]
+        }
+      ]
+    }
+  },
+  "figures": {
+    "1-1-80": {
+      "member": "word/media/image104.png",
+      "block": 486,
+      "caption_block": 487,
+      "caption": "图1-1-80 3D视图控件",
+      "sha256": "9d7efc0e0d2d4286718de54bd75dba36b80b5027e6a2bbc93662d16288a784a1",
+      "ext": ".png",
+      "label": "三维控制栏的居中、投影与标尺按钮"
+    },
+    "1-3-5": {
+      "member": "word/media/image177.png",
+      "block": 683,
+      "caption_block": 684,
+      "caption": "图1-3-5 文件拖入法导入步骤2 选择点击OK",
+      "sha256": "566a960a1a84889cc5dcd1ca0facd11b7a0271de0b1bff19277f90ce9a5ec067",
+      "ext": ".png",
+      "label": "拖入目录时的 DICOM 数据库读取器"
+    },
+    "1-3-24": {
+      "member": "word/media/image193.png",
+      "block": 738,
+      "caption_block": 739,
+      "caption": "图1-3-24 关闭场景提示",
+      "sha256": "bac40c73ff13c0bed823cfb935185ab93359ea6145a5996a934bd623c978321e",
+      "ext": ".png",
+      "label": "关闭、保存或取消的三个选项"
+    },
+    "2-2-1": {
+      "member": "word/media/image200.png",
+      "block": 817,
+      "caption_block": 818,
+      "caption": "图2-2-1 Swiss Skull Stripper界面",
+      "sha256": "c7af6bc85ead136c617bfe6afd94b1204ff14818b8ab5be71c23532668926983",
+      "ext": ".png",
+      "label": "受试者输出与图谱输入的对应关系"
+    },
+    "2-4-2": {
+      "member": "word/media/image217.png",
+      "block": 905,
+      "caption_block": 906,
+      "caption": "图2-4-2 重建工具版块",
+      "sha256": "ad0c107a8ed7a50d5b266e1a348842240edc4b8c8aa203b2ebed57e5de006a1a",
+      "ext": ".png",
+      "label": "旧版编辑器工具编号"
+    },
+    "2-4-16": {
+      "member": "word/media/image231.png",
+      "block": 969,
+      "caption_block": 970,
+      "caption": "图2-4-16 去除孤立点",
+      "sha256": "999287bac3c8159db4973e4a3f402418033413fc13de4231a8ed45d4cf16760b",
+      "ext": ".png",
+      "label": "Islands 六种操作中已选的点选保留项"
+    },
+    "2-4-17": {
+      "member": "word/media/image232.png",
+      "block": 971,
+      "caption_block": 972,
+      "caption": "图2-4-17 去除孤立点3D图",
+      "sha256": "492f00088420266d007d74e230cb4b4fcb1800978de4b653942b50e24d654a43",
+      "ext": ".png",
+      "label": "只保留点中区域后的三维外观"
+    },
+    "2-4-23": {
+      "member": "word/media/image238.png",
+      "block": 987,
+      "caption_block": 988,
+      "caption": "图2-4-23 保存label格式选择",
+      "sha256": "d3f744b110dceeef2e9403df9c7f9a651b865e32375a758ec49a64565923a3a9",
+      "ext": ".png",
+      "label": "导出标签图和模型的分叉"
+    },
+    "2-4-31": {
+      "member": "word/media/image246.jpeg",
+      "block": 1011,
+      "caption_block": 1012,
+      "caption": "图2-4-31 转换为labelmap",
+      "sha256": "5fbe8971e538c57d45417020bef26fdf5914568cc5c4fef92ced675220061545",
+      "ext": ".jpeg",
+      "label": "将标签图转成分割的右键菜单"
+    },
+    "2-5-3": {
+      "member": "word/media/image250.png",
+      "block": 1040,
+      "caption_block": 1041,
+      "caption": "图2-5-3 剪刀在3D视图里的操作",
+      "sha256": "9d35e24d083248783c4f8c8c6170ab6450d9363e927cb0b9fabd0ba6cee1411d",
+      "ext": ".png",
+      "label": "侧方游离块与三维剪切轮廓"
+    },
+    "2-5-5": {
+      "member": "word/media/image252.png",
+      "block": 1045,
+      "caption_block": 1047,
+      "caption": "图2-5-5 橡皮工具",
+      "sha256": "67c296b66fed9228877470cd28ec9f7ec91f31dc4b0cef522cc47c2613b45e91",
+      "ext": ".png",
+      "label": "球刷、三维编辑与跨段擦除开关"
+    },
+    "3-1-8": {
+      "member": "word/media/image281.png",
+      "block": 1192,
+      "caption_block": 1193,
+      "caption": "图3-1-8 Conversion Options设置",
+      "sha256": "c3e2d620c76617129812cbfdd6ebdac01ea7e2dfe8310e84d32c2426bb358661",
+      "ext": ".png",
+      "label": "仅适用于 FSL 输入的转换选项"
+    },
+    "3-2-5": {
+      "member": "word/media/image287.png",
+      "block": 1228,
+      "caption_block": 1229,
+      "caption": "图3-2-5 mask设置",
+      "sha256": "e02e447968ae74b0617f3e6140dfc05380a4a7d7767ca3861ce8f9ed0253c9e7",
+      "ext": ".png",
+      "label": "基线阈值和去孤岛复选框"
+    },
+    "3-3-4": {
+      "member": "word/media/image292.png",
+      "block": 1261,
+      "caption_block": 1262,
+      "caption": "图 3-3-4 Advance Settings设置",
+      "sha256": "7c1e40312e75b3ceca7a16f8c5a6ba93f26e71cc97c5df0ca95b7d9bf88abf5a",
+      "ext": ".png",
+      "label": "WLS 与负特征值选项"
+    },
+    "3-4-2": {
+      "member": "word/media/image298.png",
+      "block": 1281,
+      "caption_block": 1282,
+      "caption": "图3-4-2 Glyphs on Slicers Display设置界面",
+      "sha256": "1428157cabb1732f713c795ad008929d038f061d8608589fe1f7c8dc0a020503",
+      "ext": ".png",
+      "label": "图符切片、标量着色和尺度位置"
+    },
+    "3-5-3": {
+      "member": "word/media/image306.png",
+      "block": 1328,
+      "caption_block": 1329,
+      "caption": "图 3-5-3 Settings设置",
+      "sha256": "d28b8cead06f5b8921912036a77878db7ee7025edfb5f2d1af7b9e97166e834a",
+      "ext": ".png",
+      "label": "FA、MD 等互斥测量项"
+    },
+    "3-5-5": {
+      "member": "word/media/image309.png",
+      "block": 1335,
+      "caption_block": 1336,
+      "caption": "图 3-5-5 FA图与弥散张量图融合",
+      "sha256": "3684e06c71225b35350506aafce40b96421be7f33ef3597e273013f25279cad2",
+      "ext": ".png",
+      "label": "背景 FA 的数值与彩色前景显示"
+    },
+    "3-6-1": {
+      "member": "word/media/image310.png",
+      "block": 1346,
+      "caption_block": 1347,
+      "caption": "图3-6-1 Tractography Seeding界面",
+      "sha256": "e2ffc3659f65d00622fbec59e0e55afbfedd32c947b7c11db7899830407bcc19",
+      "ext": ".png",
+      "label": "旧版播种面板的输入与追踪参数"
+    },
+    "3-6-7": {
+      "member": "word/media/image316.png",
+      "block": 1404,
+      "caption_block": 1405,
+      "caption": "图3-6-7 纤维跟踪参数设置",
+      "sha256": "2a8b4d2b2b67809e75c070eec148177bb0ef5fd4e274ac57e579c90c738ec411",
+      "ext": ".png",
+      "label": "起止条件与积分步长示例"
+    },
+    "3-6-8": {
+      "member": "word/media/image317.png",
+      "block": 1411,
+      "caption_block": 1412,
+      "caption": "图3-6-8 高级设置",
+      "sha256": "c5d20d4bb08d9cb2404b854cab4e956d0f37b2844fe75b0eb5989f07f431e5ce",
+      "ext": ".png",
+      "label": "长度限制与显示方式"
+    },
+    "3-7-5": {
+      "member": "word/media/image323.png",
+      "block": 1446,
+      "caption_block": 1447,
+      "caption": "图3-7-5 绘制结果",
+      "sha256": "f344d949f8f64b7fed16f89e75f7a75ac5a5202c4cef39b0be5a5c2100ba8451",
+      "ext": ".png",
+      "label": "矢状面示意轮廓与图层标签"
+    },
+    "4-1-7": {
+      "member": "word/media/image333.png",
+      "block": 1495,
+      "caption_block": 1496,
+      "caption": "图4-1-7 选择被配准的数据",
+      "sha256": "708d923111e052ddb68126dcda25c1a4ff430a4e981ed62e01a901e4543ed1ad",
+      "ext": ".png",
+      "label": "把移动体挂接到变换"
+    },
+    "4-1-12": {
+      "member": "word/media/image339.png",
+      "block": 1511,
+      "caption_block": 1512,
+      "caption": "图4-1-12 生成配准好的数据",
+      "sha256": "1a22b90cf51538dbb58114aa653567635c18a546b837719e20db79bc2f54acd5",
+      "ext": ".png",
+      "label": "固化按钮和解除挂接的区别"
+    },
+    "4-2-7": {
+      "member": "word/media/image349.png",
+      "block": 1575,
+      "caption_block": 1576,
+      "caption": "图4-2-7 变换参数设置",
+      "sha256": "96a68598b108530d2b56ad44b2098b5e4ca69d603f4912d02b8728996c558469",
+      "ext": ".png",
+      "label": "选择头部中心初始化与刚体阶段"
+    },
+    "4-2-9": {
+      "member": "word/media/image351.png",
+      "block": 1586,
+      "caption_block": 1587,
+      "caption": "图4-2-9 变换参数设置",
+      "sha256": "066fe351a1dff4e08ad1c1ccdd3f1e0126f815e8c69634aceed2e5a66f5a4b0f",
+      "ext": ".png",
+      "label": "Elastix 固定体、移动体与预设"
+    },
+    "4-3-3": {
+      "member": "word/media/image355.png",
+      "block": 1607,
+      "caption_block": 1608,
+      "caption": "图4-3-3 模块界面",
+      "sha256": "2e895e949c3a300a6cf1f6d0c235535dd588a3381ab90c672b8f2fbe51037915",
+      "ext": ".png",
+      "label": "固定体、变换结果、显示与点对控件"
+    },
+    "4-3-9": {
+      "member": "word/media/image365.png",
+      "block": 1649,
+      "caption_block": 1650,
+      "caption": "图4-3-9 数据(data)界面",
+      "sha256": "e80d422093c06c81d8a04da7bd6a8929d4cf6bf370694825cbc6db472d49426f",
+      "ext": ".png",
+      "label": "操作段末 Data 中的变换图标"
+    },
+    "4-4-14": {
+      "member": "word/media/image380.png",
+      "block": 1733,
+      "caption_block": 1734,
+      "caption": "图4-4-14 形变应用",
+      "sha256": "da198c09a6b6335a41111a4817c1d6ba07035eb9dd6ecf826b270a19de733f65",
+      "ext": ".png",
+      "label": "固化变换的网格图标"
+    },
+    "4-4-28": {
+      "member": "word/media/image394.png",
+      "block": 1783,
+      "caption_block": 1784,
+      "caption": "图4-4-28 Output transform参数选择并应用",
+      "sha256": "7e75e93c28bff2a3eecd30c76cab4e25043edf8dc14e91c40bc48f9c75bece4b",
+      "ext": ".png",
+      "label": "分别绑定 L 和 M 后新建线性变换"
+    },
+    "4-4-31": {
+      "member": "word/media/image397.png",
+      "block": 1793,
+      "caption_block": 1794,
+      "caption": "图4-4-31 Output Volume参数选择并应用",
+      "sha256": "b45f84e101ab3a52dc03947462e8e109551b63938885785ac0f9cf25e8b5a43e",
+      "ext": ".png",
+      "label": "检查输出体与仍为空的变换栏"
+    }
+  }
+}

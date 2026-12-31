@@ -56,6 +56,7 @@ INCLUDE_PATHS=(
   LICENSE
   THIRD_PARTY_NOTICES.md
   README.md
+  COMPUTER_USE.md
   VERSION
   backend
   config
@@ -108,20 +109,35 @@ while IFS= read -r -d '' source_path; do
   FILE_COUNT=$((FILE_COUNT + 1))
 done < <(git ls-files -z -- "${INCLUDE_PATHS[@]}")
 
-# Validate the same runtime contract as both native installers. Developer tests
-# and research records stay in the repository, outside the user distribution.
-python3 - "$ROOT_DIR" "$STAGE_ROOT" <<'CHECK'
+# Installers and local release builds share one explicit runtime file list.
+# A development candidate can include new files on that list before staging.
+EXTRA_COUNT="$(python3 - "$ROOT_DIR" "$STAGE_ROOT" "$ALLOW_DIRTY" <<'CHECK'
 from pathlib import Path
+import shutil
 import sys
 sys.path.insert(0, sys.argv[1])
 from scripts.installer_support import MANDATORY_COPY_PATHS
-stage = Path(sys.argv[2])
+root, stage = Path(sys.argv[1]), Path(sys.argv[2])
+allow_dirty = sys.argv[3] == "1"
+extra = 0
 required = [Path(p) for p in ("README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "VERSION")]
 for relative in [*required, *MANDATORY_COPY_PATHS]:
+    if relative.is_absolute() or ".." in relative.parts:
+        raise SystemExit(f"Invalid release path: {relative}")
     path = stage / relative
+    if allow_dirty and not path.exists() and not path.is_symlink() and relative in MANDATORY_COPY_PATHS:
+        source = root / relative
+        if not source.is_file() or source.resolve() != source:
+            raise SystemExit(f"Missing or unsafe runtime file: {relative}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, path)
+        extra += 1
     if not path.is_file() or path.is_symlink():
         raise SystemExit(f"Required release file is missing or unsafe: {relative}")
+print(extra)
 CHECK
+)"
+FILE_COUNT=$((FILE_COUNT + EXTRA_COUNT))
 
 [[ "$FILE_COUNT" -gt 100 ]] || fail "Release file set is unexpectedly small: $FILE_COUNT"
 
@@ -222,6 +238,6 @@ checksums.write_text(
 )
 PY
 
-printf '[release] Built %s from %s tracked files\n' "$PACKAGE_NAME" "$FILE_COUNT"
+printf '[release] Built %s from %s runtime files\n' "$PACKAGE_NAME" "$FILE_COUNT"
 printf '[release] Output: %s\n' "$(cd "$OUTPUT_DIR" && pwd)"
 cat "$OUTPUT_DIR/SHA256SUMS"

@@ -26,6 +26,7 @@ def handle_tool_calls(
     should_stop: Optional[Callable[[], bool]] = None,
     sanitize_output: Optional[Callable[[str], str]] = None,
     exclusive_tool_names: frozenset[str] = frozenset(),
+    rejection_reason: Callable[[str], str | None] | None = None,
 ) -> bool:
     def clean(output: str) -> str:
         return sanitize_output(str(output)) if sanitize_output is not None else str(output)
@@ -67,7 +68,8 @@ def handle_tool_calls(
         if on_request:
             on_request(call_id, name, args, spec)
         if approve is not None and not approve(call_id, name, args, spec):
-            output = clean("[rejected] user denied tool execution")
+            detail = rejection_reason(call_id) if rejection_reason else None
+            output = clean(detail or "[rejected] user denied tool execution")
             if on_response:
                 on_response(call_id, name, output, None)
             history.append(ToolMessage(tool_call_id=call_id, content=output))
@@ -81,7 +83,11 @@ def handle_tool_calls(
         output = clean(str(output))
         if on_response:
             on_response(call_id, name, str(output), elapsed)
-        history.append(ToolMessage(tool_call_id=call_id, content=str(output), artifact=artifact))
+        # Preserve the unabridged sanitized audit above. Only the conversation
+        # needs a smaller view of verbose telemetry from supported tools.
+        project = getattr(spec, "model_output", None)
+        content = project(output) if project else output
+        history.append(ToolMessage(tool_call_id=call_id, content=content, artifact=artifact))
         if should_stop is not None and should_stop():
             return finish_remaining(index)
     return False

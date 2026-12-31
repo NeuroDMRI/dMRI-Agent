@@ -428,6 +428,8 @@ Execution points (short version):
 
 
 ## Scope and Acceptance for Single-Bundle Tasks
+In Slicer, consult `slicer_manual(module="tractography", section="NamedBundles")` to resolve supported names and sides.
+For explicit waypoint, veto or endpoint ROIs on a suitable loaded bundle, use the **BundleSelection** section.
 For targets such as CST, AF, and CC, choose supported ROI tracking or bundle extraction from an existing tractogram
 according to the user request. Seeds determine starting points, the tracking mask determines the allowed propagation area, and waypoint /
 exclusion ROIs filter paths; these are distinct concepts. Combining large white-matter regions with cortex and brainstem

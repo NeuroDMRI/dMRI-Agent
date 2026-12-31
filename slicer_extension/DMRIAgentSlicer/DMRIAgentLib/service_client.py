@@ -253,6 +253,7 @@ class AgentServiceClient:
         work_mode: str | None = None,
         vision_enabled: bool | None = None,
         context_budget_tokens: int | None = None,
+        response_language: str = "auto",
     ) -> dict[str, Any]:
         requested_turn_id = turn_id or str(uuid.uuid4())
         return self._request_json(
@@ -263,6 +264,7 @@ class AgentServiceClient:
                 "mode": mode,
                 "protocol_ids": protocol_ids or [],
                 "turn_id": requested_turn_id,
+                "response_language": response_language,
                 **({"work_mode": work_mode} if work_mode is not None else {}),
                 **({"vision_enabled": vision_enabled} if vision_enabled is not None else {}),
                 **({"context_budget_tokens": context_budget_tokens} if context_budget_tokens is not None else {}),

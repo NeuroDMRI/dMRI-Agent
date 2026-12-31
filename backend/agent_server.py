@@ -26,7 +26,9 @@ import time
 import traceback
 import uuid
 from collections import deque
+import hashlib
 from pathlib import Path
+from urllib.parse import urlparse
 from queue import Queue
 from typing import Any, Dict, List
 
@@ -54,6 +56,7 @@ from backend.executor_approval import executor_approval_handler
 from backend.prompt_processing import expand_at_file
 from backend.request_controls import controlled_user_prompt, normalize_protocol_ids, normalize_turn_mode, normalize_work_mode
 from backend.request_controls import vision_enabled, context_budget_tokens, normalize_vision_enabled, normalize_context_budget
+from backend.request_controls import LANGUAGE_PROMPTS, language_prompt
 from backend.prompt_cache import apply_prompt_cache_markers
 from backend.llm_content import (
     coerce_visible_content,
@@ -92,6 +95,9 @@ from backend.events import (
     usage_event,
 )
 from backend.tools import ToolSpec, build_tools
+from backend.tractcloud_tool import verified_bundle
+from backend.computer_use import COMPUTER_PROMPT, CT_MODULE_GUIDE, HYBRID_GUIDE, SCENE_SCOPE, computer_tools, hybrid_tools
+from backend.image_observations import archive_image_messages, clear_live_frames, declared_image_input, image_capable
 from backend.tool_call_merge import merge_tool_calls
 from backend.tool_call_recovery import resolve_calls_with_recovery
 from backend.tool_runner import handle_tool_calls
@@ -102,6 +108,8 @@ MAX_TURNS = 100
 PLAN_TOOL_NAMES = {
     "request_user_input",
     "list_protocols",
+    "slicer_manual",
+    "slicer_case",
     "load_protocol",
     "load_protocol_resource",
     "memory_search",
@@ -152,6 +160,19 @@ _PRIVATE_FIELD_RE = re.compile(
 )
 
 
+def _locked_reply(text: str, rejections: dict[str, str], user_text: str) -> str:
+    """Never present a provider's textual tool markup as an executed call after a refusal."""
+    if not re.search(r"<[｜|]{1,2}DSML[｜|]{1,2}\s+(?:calls|invoke)\b", text, re.I):
+        return text
+    language = os.environ.get("DMRI_RESPONSE_LANGUAGE", "auto")
+    chinese = language == "zh-CN" or (language == "auto" and re.search(r"[\u4e00-\u9fff]", user_text))
+    if not rejections:
+        return "该操作没有执行，本轮已停止。" if chinese else "The operation did not run. This turn has stopped."
+    reason = list(rejections.values())[-1].partition(": ")[2]
+    msg = "自动审批拦截了该操作，未执行。本轮已停止。" if chinese else "Automatic review blocked the operation. It did not run. This turn has stopped."
+    return f"{msg} {reason}".strip()
+
+
 def _redact_public_text(value: str) -> str:
     redacted = _PRIVATE_FIELD_RE.sub(r"\1[REDACTED]", str(value or ""))
     return _DICOM_UID_RE.sub("[REDACTED_UID]", redacted)
@@ -175,7 +196,8 @@ FAILED_STAGE_FINAL_PROMPT = (
 )
 
 REJECTED_TOOL_FINAL_PROMPT = (
-    "The user rejected the dangerous tool `{tool_name}`. That rejection is final for this turn, "
+    "The exact rejected tool is `{tool_name}`. Do not attribute this to a different tool, "
+    "an earlier successful call or a deferred sibling. This rejection is final for this turn, "
     "and tool access is now disabled. Provide one concise final response saying which tool was "
     "rejected and that no alternate route was attempted. Do not retry, rename the operation, "
     "switch tools, inspect partial outputs, or emit any tool call. Wait for a new explicit user "
@@ -312,6 +334,9 @@ class AgentServer:
         self.history = self._build_initial_history()
         self.tool_specs = build_tools(include_executor=self.work_mode == "multi")
         self.llm = _build_llm()
+        self.computer_specs = computer_tools()
+        self.llm_with_computer = self.llm.bind_tools([spec.tool for spec in self.computer_specs.values()])
+        self._computer_dialog = deque(maxlen=8)
         self.llm_with_tools = self.llm.bind_tools(
             [spec.tool for spec in self.tool_specs.values()]
         )
@@ -341,12 +366,19 @@ class AgentServer:
         self._deferred_compression = False
         self._input_unavailable = False
         self._questions_after_stage = False
-        self._auto_approve_tools = _get_env("AUTO_APPROVE_TOOLS").strip().lower() in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }
+        # Slicer explicitly selects auto review before the first user message.
+        # Preserve the manual API contract for other/legacy clients.
+        self._approval_mode = "never" if _get_env("AUTO_APPROVE_TOOLS").strip().lower() in {
+            "1", "true", "yes", "on",
+        } else "manual"
+        self._review_user = ""
+        self._review_user_index = -1
+        self._review_contexts = {True: [], False: []}
+        self._review_history = self._review_contexts[False]
+        self._review_rejections: dict[str, str] = {}
+        self._session_captures = {}
+        self._review_llm = None
+        self._share_views = False
         self._tool_lock_for_turn = False
         self._tool_lock_prompt = ""
         self._turn_mode = "execute"
@@ -399,19 +431,28 @@ class AgentServer:
                 if self._turn_id:
                     self.emit(turn_started_event(self._turn_id).to_dict())
                 text = str(msg.get("text", ""))
-                processed, notices, injects = expand_at_file(text, os.getcwd())
-                self._turn_user_text = processed
                 self._turn_mode = normalize_turn_mode(msg.get("mode"))
+                computer = self._turn_mode == "computer"
+                processed, notices, injects = (text, [], []) if computer else expand_at_file(text, os.getcwd())
+                self._turn_user_text = processed
                 try:
                     settings_changed = self._set_chat_settings(msg)
                     self._set_work_mode(msg.get("work_mode") or self.work_mode, refresh=settings_changed)
-                    protocol_ids = normalize_protocol_ids(msg.get("protocol_ids"))
+                    protocol_ids = [] if computer else normalize_protocol_ids(msg.get("protocol_ids"))
+                    if self._turn_mode in {"computer", "hybrid"} and (not self.vision_enabled or not image_capable(
+                            self.model_name, _get_env("LLM_BASE_URL"), declared_image_input())):
+                        if computer:
+                            raise ValueError("Enable visual inspection and select an image-capable model for Computer Use.")
+                        # A text-only profile still supports normal code and module tools.
+                        self._turn_mode = "execute"
+                        self._revoke_view_sharing()
                 except ValueError as exc:
                     self.emit(error_event(str(exc)).to_dict())
                     self._turn_id = ""
                     continue
+                self._review_user_turn(text, computer)
                 self._turn_protocol_ids = protocol_ids
-                controlled = controlled_user_prompt(processed, self._turn_mode, protocol_ids)
+                controlled = processed if computer else controlled_user_prompt(processed, self._turn_mode, protocol_ids)
                 self._log_event(
                     "user_input",
                     {
@@ -431,9 +472,17 @@ class AgentServer:
                     )
                 for notice in notices:
                     self.emit(info_event(notice).to_dict())
-                self.history.append(HumanMessage(content=controlled, additional_kwargs={"dmri_user_turn": True}))
+                user_message = HumanMessage(content=controlled, additional_kwargs={"dmri_user_turn": True})
                 self._next_turn_cancel_token = int(msg.get("_cancel_token", cancel_generation()))
-                self._run_agent_turn()
+                if computer:
+                    self._run_computer_turn(user_message)
+                else:
+                    self.history.append(user_message)
+                    try:
+                        self._run_agent_turn()
+                    finally:
+                        if self._turn_mode == "hybrid":
+                            clear_live_frames()
                 if self._pending_plan is None:
                     self._turn_id = ""
             elif msg_type == "command":
@@ -449,6 +498,20 @@ class AgentServer:
                 self._log_event("shutdown", {})
                 self.emit(shutdown_complete_event().to_dict())
                 break
+
+    def _run_computer_turn(self, user_message: HumanMessage) -> None:
+        # Do not send workspace context, protocols or ordinary chat to the view driver.
+        original = self.history
+        self.history = [SystemMessage(content=COMPUTER_PROMPT + CT_MODULE_GUIDE + language_prompt(), additional_kwargs={"dmri_full_context": True}),
+                        *self._computer_dialog, user_message]
+        try:
+            self._run_agent_turn()
+            final = self.history[-1]
+            if isinstance(final, AIMessage) and not final.tool_calls:
+                self._computer_dialog.extend((user_message, AIMessage(content=final.content)))
+        finally:
+            self.history = original
+            clear_live_frames()
 
     def _run_agent_turn(self) -> None:
         self._turn_cancel_token = getattr(self, "_next_turn_cancel_token", cancel_generation())
@@ -478,10 +541,11 @@ class AgentServer:
         self._questions_after_stage = False
         self._input_unavailable = False
         self._mutating_tool_evidence_for_turn = False
+        self._review_rejections = {}
         empty_turns = 0
         grounding_retries = 0
         empty_retry_limit = _empty_llm_retry_limit()
-        for turn_idx in range(MAX_TURNS):
+        for turn_idx in range(24 if self._turn_mode == "computer" else MAX_TURNS):
             self._check_cancelled()
             self._maybe_compress(False)
             self._log_event(
@@ -560,12 +624,14 @@ class AgentServer:
                 continue
             if full_text:
                 empty_turns = 0
+                if self._tool_lock_for_turn and not self._questions_after_stage and self._turn_mode == "hybrid":
+                    full_text = _locked_reply(full_text, self._review_rejections, self._turn_user_text)
                 safe_text = _redact_public_text(full_text)
                 unsupported = unsupported_completion_claim(
                     safe_text,
                     user_request=self._turn_user_text,
                     has_tool_evidence=self._mutating_tool_evidence_for_turn,
-                    execute_mode=self._turn_mode == "execute",
+                    execute_mode=self._turn_mode in {"execute", "computer", "hybrid"},
                 )
                 if unsupported and grounding_retries < 1:
                     grounding_retries += 1
@@ -585,7 +651,10 @@ class AgentServer:
                 self._log_event("assistant_message", {"content": safe_text})
                 if self._turn_mode == "plan":
                     self._set_pending_plan(safe_text)
-                    self.emit(finished_event("plan_ready").to_dict())
+                    if self._approval_mode == "never":
+                        self._handle_plan_response({"planId": self._pending_plan["planId"], "approved": True})
+                    else:
+                        self.emit(finished_event("plan_ready").to_dict())
                     return
                 self.emit(content_event(safe_text).to_dict())
             else:
@@ -650,6 +719,17 @@ class AgentServer:
 
         with _llm_stream_hard_timeout() as reset_timeout:
             request_history = self.history
+            if self._turn_mode == "hybrid":
+                system = request_history[0]
+                combined = system.model_copy(update={"content": SCENE_SCOPE + system.content + HYBRID_GUIDE + CT_MODULE_GUIDE})
+                request_history = [combined, *request_history[1:]]
+            if self._turn_mode == "hybrid" and turn in (10, 18, 28):
+                # One short, transient reminder at checkpoints. Keep the user task
+                # visible without extending the persisted conversation or permissions.
+                reminder = ("Check the original requested outputs. Finish any missing item first. "
+                            "If complete, report the verified results now. Skip optional screenshots, "
+                            "UI polish, repeated measurements and unrelated diagnostics.")
+                request_history = [*request_history, HumanMessage(content=reminder)]
             remaining_turns = MAX_TURNS - turn + 1
             if getattr(self, "work_mode", "multi") == "single" and self._turn_mode == "execute" and remaining_turns <= 20:
                 reminder = (
@@ -669,6 +749,10 @@ class AgentServer:
                 llm_client = self.llm.bind_tools([question_spec.tool]) if self._questions_after_stage and question_spec else self.llm
             elif self._turn_mode == "plan":
                 llm_client = self.llm_with_plan_tools
+            elif self._turn_mode == "computer":
+                llm_client = self.llm_with_computer
+            elif self._turn_mode == "hybrid":
+                llm_client = self.llm.bind_tools([spec.tool for spec in self._hybrid_tools().values()])
             else:
                 llm_client = self.llm_with_tools
             stream = llm_client.stream(request_history)
@@ -869,6 +953,8 @@ class AgentServer:
                 "raw": raw,
             },
         )
+        if self._approval_mode == "never":
+            return
         self.emit(plan_ready_event(plan_id, steps, current=current, raw=raw).to_dict())
         self.emit(info_event("Plan ready. Awaiting approval.").to_dict())
 
@@ -924,7 +1010,19 @@ class AgentServer:
         self._run_agent_turn()
         self._turn_id = ""
 
+    def _hybrid_tools(self):
+        # Role-filtered ordinary tools can change when work mode or vision changes.
+        return hybrid_tools(self.tool_specs, self.computer_specs)
+
     def _handle_tool_calls(self, tool_calls: List[Dict[str, Any]]) -> bool:
+        if self._turn_mode == "computer" and len(tool_calls) > 1:
+            # Do not approve a batch generated from one stale observation.
+            for call in tool_calls:
+                self.history.append(ToolMessage(
+                    tool_call_id=call["id"],
+                    content="[error] Send only one Slicer operation per turn. Nothing ran. Observe again.",
+                ))
+            return False
         stage_by_call: Dict[str, str] = {}
         mutating_by_call: Dict[str, bool] = {}
         stage_finished = False
@@ -948,25 +1046,24 @@ class AgentServer:
             call_id: str, name: str, args: Dict[str, Any], spec: ToolSpec
         ) -> None:
             self._check_cancelled()
-            mutating_by_call[call_id] = spec.dangerous or name in {
-                "execute_stage",
-                "execute_slicer_stage",
-            }
-            if requires_approval(name, args, spec):
-                self.emit(tool_call_request_event(call_id, name, args).to_dict())
-                self._log_event(
-                    "tool_call_request",
-                    {"callId": call_id, "name": name, "args": args},
-                )
-            self._log_event(
-                "tool_call_start",
-                {"callId": call_id, "name": name, "args": args},
+            # Approval requirements and evidence of a completed edit are distinct.
+            inspect_only = (
+                name == "view_image"
+                or (name == "slicer_case_library" and args.get("action") in {"scene", "list", "inspect"})
+                or (name == "slicer_grow" and args.get("stage") != "apply")
+                or (name == "run_slicer_module" and str(args.get("action")).strip().lower() == "inspect")
+                or (name == "software_manage" and args.get("execute") is not True)
             )
+            mutating_by_call[call_id] = not inspect_only and (
+                spec.dangerous or name in {"execute_stage", "execute_slicer_stage"}
+            )
+            self._log_event("tool_proposed", {"callId": call_id, "name": name})
 
         def on_start(
             call_id: str, name: str, args: Dict[str, Any], _spec: ToolSpec
         ) -> None:
             self._check_cancelled()
+            self._log_event('tool_call_start', {'callId': call_id, 'name': name, 'args': args})
             from backend.events import tool_call_start_event
             self.emit(tool_call_start_event(call_id, name, args).to_dict())
             if name in {"execute_stage", "execute_slicer_stage"}:
@@ -996,6 +1093,12 @@ class AgentServer:
             }
             if elapsed is not None:
                 payload["elapsed"] = elapsed
+            if name == "mcp_slicer_capture_screenshot" and getattr(self, "_share_views", False):
+                capture = self._try_parse_json(output)
+                if isinstance(capture, dict) and capture.get("ok") and capture.get("saved_path") and capture.get("sha256"):
+                    self._session_captures[capture["saved_path"]] = (capture.get("bytes"), capture["sha256"])
+                    if len(self._session_captures) > 64:
+                        self._session_captures.pop(next(iter(self._session_captures)))
             self._log_event("tool_call_response", payload)
             self.emit(tool_call_response_event(call_id, name, output).to_dict())
             result_rejected = tool_result_is_user_rejection(output)
@@ -1042,22 +1145,27 @@ class AgentServer:
                 or (name in {"execute_stage", "execute_slicer_stage"} and terminal_stage_failure)
             )
             if mutating_by_call.get(call_id) and not result_failed:
+                parsed = self._try_parse_json(output)
+                if name == "slicer_bundle" and not verified_bundle(parsed):
+                    return
+                if isinstance(parsed, dict) and (
+                    parsed.get("ok") is False
+                    or parsed.get("verified") is False
+                    or str(parsed.get("summary", "")).strip().lower().startswith("[error]")
+                ):
+                    return
                 self._mutating_tool_evidence_for_turn = True
 
         def approve(
             call_id: str, name: str, args: Dict[str, Any], spec: ToolSpec
         ) -> bool:
-            if not requires_approval(name, args, spec):
-                return True
-            if self._auto_approve_tools:
-                self._log_event(
-                    "tool_call_approval",
-                    {"callId": call_id, "approved": True, "auto": True},
-                )
-                return True
-            return self._wait_for_tool_approval(call_id)
+            return self._decide_tool(call_id, name, args, requires_approval(name, args, spec))
 
         active_tool_specs = self.plan_tool_specs if self._turn_mode == "plan" else self.tool_specs
+        if self._turn_mode == "computer":
+            active_tool_specs = self.computer_specs
+        elif self._turn_mode == "hybrid":
+            active_tool_specs = self._hybrid_tools()
         if self._tool_lock_for_turn:
             active_tool_specs = {name: spec for name, spec in active_tool_specs.items()
                                  if name == "request_user_input" and self._questions_after_stage}
@@ -1071,6 +1179,7 @@ class AgentServer:
             on_start=on_start,
             on_response=on_response,
             approve=approve,
+            rejection_reason=lambda cid: getattr(self, "_review_rejections", {}).get(cid),
             should_stop=lambda: stage_finished or bool(rejected_tool_name),
             sanitize_output=_redact_public_text,
             exclusive_tool_names=frozenset({"request_user_input"}),
@@ -1084,7 +1193,12 @@ class AgentServer:
                 if terminal_stage_failure
                 else SINGLE_STAGE_FINAL_PROMPT
                 if stage_finished
-                else REJECTED_TOOL_FINAL_PROMPT.format(tool_name=rejected_tool_name)
+                else (
+                    "Automatic safety review stopped the operation. Report the reason in the tool result "
+                    "and that the tool did not run. Do not state that the user rejected it. Plain text only. Do not retry or emit tool markup."
+                    if getattr(self, "_review_rejections", {}) else
+                    REJECTED_TOOL_FINAL_PROMPT.format(tool_name=rejected_tool_name)
+                )
             )
             self.history.append(HumanMessage(content=final_prompt))
             self._tool_lock_prompt = final_prompt
@@ -1122,29 +1236,167 @@ class AgentServer:
                                                 "traceback": traceback.format_exc()})
             return f"[error] {exc}", 0.0
 
+    def _review_invoke(self, system_text: str, user_text: str) -> str:
+        """Isolated request with no bound tools, screenshots or assistant transcript."""
+        if self._review_llm is None:
+            base_url = _require_env("LLM_BASE_URL")
+            reviewer = build_chat_llm(
+                api_key=_require_env("LLM_API_KEY"),
+                model=self.model_name,
+                base_url=base_url,
+                temperature=0.0,
+                streaming=False,
+                timeout_seconds=35.0,
+            )
+            if urlparse(base_url).hostname == "api.deepseek.com":
+                # JSON mode only on the official endpoint. The strict parser
+                # still rejects blank, malformed or inconsistent replies.
+                reviewer = reviewer.bind(response_format={"type": "json_object"})
+            self._review_llm = reviewer
+        response = self._review_llm.invoke([
+            SystemMessage(content=system_text), HumanMessage(content=user_text)
+        ])
+        usage = self._extract_usage_metadata(response)
+        if usage:
+            payload = self._update_session_usage(usage, None, source="auto_review")
+            self._log_event("llm_usage", payload)
+            self.emit(usage_event(payload).to_dict())
+        if getattr(response, "tool_calls", None):
+            raise ValueError("Reviewer cannot use tools")
+        content = response.content
+        if isinstance(content, list):
+            if any(not isinstance(b, dict) or b.get("type") not in ("text", "reasoning", "thinking")
+                   for b in content):
+                raise ValueError("Unexpected reviewer output")
+            blocks = [b for b in content if b["type"] == "text"]
+            if len(blocks) != 1:
+                raise ValueError("Expected one decision")
+            content = blocks[0].get("text")
+        if not isinstance(content, str):
+            raise ValueError("Invalid review output")
+        return content
+
+    def _review_user_turn(self, text: str, computer: bool) -> None:
+        # Preserve the isolation of Computer Use. File expansions, plan prose, tool
+        # outputs and assistant text never grant authority to a later call.
+        self._review_history = self._review_contexts[computer]
+        self._review_user = text
+        self._review_history.append({"role": "user", "text": text})
+        self._review_user_index = len(self._review_history) - 1
+
+    def _is_session_capture(self, name: str, args: dict) -> bool:
+        """Only a byte-identical screenshot from this authorized session may be re-read."""
+        if name != "view_image" or not getattr(self, "_share_views", False):
+            return False
+        path = args.get("path")
+        expected = getattr(self, "_session_captures", {}).get(path) if isinstance(path, str) else None
+        if not expected:
+            return False
+        from backend.path_mapping import map_container_to_host
+        try:
+            source = Path(map_container_to_host(Path(path)))
+            return (not source.is_symlink() and source.is_file() and source.stat().st_size == expected[0]
+                    and hashlib.sha256(source.read_bytes()).hexdigest() == expected[1])
+        except (OSError, RuntimeError, ValueError):
+            return False
+
+    def _revoke_view_sharing(self) -> None:
+        self._share_views = False
+        self._session_captures = {}
+        # Revocation must archive even the newest image in the current turn.
+        # Normal context offload keeps that image active while vision is enabled.
+        self.history[:] = archive_image_messages(self.history)
+        clear_live_frames()
+
+    def _confirm_view_sharing(self, name: str, args: dict) -> bool:
+        """Request session consent lazily, independently of ordinary tool approvals."""
+        if self._turn_mode != "hybrid" or getattr(self, "_share_views", False):
+            return True
+        if name not in {
+            "slicer_observe", "slicer_grow", "slicer_batch", "slicer_edit", "slicer_view",
+            "slicer_module", "mcp_slicer_capture_screenshot", "view_image", "run_vlm_tract_qc",
+        } and not (name == "mcp_slicer_execute_python_code" and args.get("preview")):
+            return True
+        request_id = "share_" + uuid.uuid4().hex
+        request = tool_call_request_event(request_id, "share_slicer_views", {}).to_dict()
+        self._log_event("tool_call_request", request["value"])
+        self.emit(request)
+        granted = self._wait_for_tool_approval(request_id)
+        self._check_cancelled()
+        self._share_views = granted
+        self._log_event("view_consent", {"callId": request_id, "approved": granted})
+        return granted
+
+    def _decide_tool(self, call_id: str, name: str, args: dict,
+                     needs_confirmation: bool, *, nested: bool = False) -> bool:
+        mode = getattr(self, "_approval_mode", "manual")
+        self._check_cancelled()
+        result = None
+        if mode == "auto":
+            from backend.auto_review import review_call
+            start = time.monotonic()
+            try:
+                result = review_call(
+                    user_text=self._review_user, name=name, args=args,
+                    history=[v for i, v in enumerate(self._review_history) if i != self._review_user_index],
+                    workspace=os.getcwd(),
+                    session_capture=self._is_session_capture(name, args),
+                    invoke=self._review_invoke, language=os.getenv("DMRI_RESPONSE_LANGUAGE", "auto"),
+                )
+                if not isinstance(result, dict) or result.get("decision") not in ("allow", "ask", "deny", "error"):
+                    raise ValueError("Invalid decision")
+            except AgentTurnCancelled:
+                raise
+            except Exception:
+                result = {"decision": "error", "risk": "unknown",
+                          "reason": "Auto review unavailable. The tool did not run."}
+            self._check_cancelled()
+            result = {**result, "callId": call_id, "name": name, "mode": mode,
+                      "elapsed": round(time.monotonic() - start, 3), "nested": nested}
+            self._log_event("tool_review", result)
+            self.emit({"type": "tool_review", "value": result})
+            decision = result["decision"]
+        else:
+            decision = "ask" if mode != "never" and needs_confirmation else "allow"
+
+        if decision == "ask":
+            payload = tool_call_request_event(call_id, name, args).to_dict()
+            if result:
+                payload["value"]["review"] = result
+            self._log_event("tool_call_request", payload["value"])
+            self.emit(payload)
+            approved = self._wait_for_tool_approval(call_id)
+        else:
+            approved = decision == "allow"
+            self._log_event("tool_call_approval", {
+                "callId": call_id, "name": name, "approved": approved,
+                "auto": mode == "never", "mode": mode, "decision": decision, "nested": nested,
+            })
+        if approved and not self._confirm_view_sharing(name, args):
+            approved = False
+            self._log_event("tool_call_approval", {
+                "callId": call_id, "name": name, "approved": False,
+                "mode": mode, "decision": "view_consent_declined", "nested": nested,
+            })
+        if result and decision in ("deny", "error"):
+            code = "AUTO_REVIEW_DENIED" if decision == "deny" else "AUTO_REVIEW_FAILED"
+            self._review_rejections[call_id] = f"[rejected] {code}: {result['reason']}"
+        if hasattr(self, "_review_history"):
+            self._review_history.append({"role": "tool_call", "name": name, "args": args,
+                                         "decision": "allow" if approved else "error" if decision == "error" else "deny"})
+        self._check_cancelled()
+        return approved
+
     def _approve_executor_tool(self, request: Dict[str, Any]) -> bool:
         call_id = str(request.get("request_id") or "")
         name = str(request.get("name") or "executor_tool")
         args = request.get("args")
-        if not isinstance(args, dict):
-            args = {}
-        self.emit(tool_call_request_event(call_id, name, args).to_dict())
-        self._log_event(
-            "executor_tool_approval_request",
-            {
-                "callId": call_id,
-                "executorCallId": request.get("executor_call_id"),
-                "name": name,
-                "args": args,
-            },
-        )
-        if self._auto_approve_tools:
-            self._log_event(
-                "tool_call_approval",
-                {"callId": call_id, "approved": True, "auto": True, "nested": True},
-            )
-            return True
-        return self._wait_for_tool_approval(call_id)
+        if not call_id or not isinstance(args, dict):
+            return False
+        self._log_event("executor_tool_approval_request", {
+            "callId": call_id, "executorCallId": request.get("executor_call_id"), "name": name, "args": args,
+        })
+        return self._decide_tool(call_id, name, args, request.get("dangerous", True), nested=True)
 
     def _resolve_tool_args(self, call: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(call.get("args"), dict):
@@ -1320,27 +1572,34 @@ class AgentServer:
                 name = str(msg.get("name") or "")
                 self._handle_command(name, bool(msg.get("_cancel_signalled")))
                 self._check_cancelled()
-                if self._auto_approve_tools:
-                    self._log_event(
-                        "tool_call_approval",
-                        {"callId": call_id, "approved": True, "auto": True},
-                    )
-                    return True
+                # Changing mode is not consent to a pending request.
                 continue
+            if msg_type == "shutdown":
+                self._deferred_inputs.append(msg)
+                return False
             if msg_type != "tool_call_response":
                 continue
             if str(msg.get("callId")) != call_id:
                 continue
             self._log_event(
                 "tool_call_approval",
-                {"callId": call_id, "approved": bool(msg.get("approved"))},
+                {"callId": call_id, "approved": msg.get("approved") is True},
             )
-            return bool(msg.get("approved"))
+            return msg.get("approved") is True
 
     def _handle_command(self, name: str, cancel_signalled: bool = False) -> None:
         if name == "compress":
             self._maybe_compress(True)
+        elif name == "revoke_view_sharing":
+            self._revoke_view_sharing()
         elif name == "clear":
+            self._share_views = False
+            self._session_captures = {}
+            self._review_user = ""
+            for history in self._review_contexts.values():
+                history.clear()
+            self._computer_dialog.clear()
+            clear_live_frames()
             self.history = self._build_initial_history()
             self.emit(info_event("History cleared.").to_dict())
         elif name == "cancel":
@@ -1351,12 +1610,11 @@ class AgentServer:
                 self.emit(finished_event("cancelled").to_dict())
                 self._turn_id = ""
             self.emit(info_event("Cancel requested.").to_dict())
-        elif name == "auto_approve_on":
-            self._auto_approve_tools = True
-            self.emit(info_event("Auto-approve tools enabled.").to_dict())
-        elif name == "auto_approve_off":
-            self._auto_approve_tools = False
-            self.emit(info_event("Auto-approve tools disabled.").to_dict())
+        elif name in {"auto_review_on", "auto_approve_on", "auto_approve_off"}:
+            self._approval_mode = {
+                "auto_review_on": "auto", "auto_approve_on": "never", "auto_approve_off": "manual"
+            }[name]
+            self._log_event("approval_mode", {"mode": self._approval_mode})
 
     def _maybe_compress(self, force: bool) -> bool:
         if getattr(self, "_pending_user_input", None) is not None:
@@ -1421,17 +1679,21 @@ class AgentServer:
         return True
 
     def _set_chat_settings(self, message: Dict[str, Any]) -> bool:
+        language = message.get("response_language", "auto")
+        if not isinstance(language, str) or language not in LANGUAGE_PROMPTS:
+            raise ValueError("Unsupported response language")
+        language_changed = language != os.getenv("DMRI_RESPONSE_LANGUAGE", "auto")
         previous_vision = getattr(self, "vision_enabled", vision_enabled())
         vision = normalize_vision_enabled(previous_vision if message.get("vision_enabled") is None else message["vision_enabled"])
         previous_budget = getattr(self, "context_budget_tokens", context_budget_tokens())
         budget = normalize_context_budget(previous_budget if message.get("context_budget_tokens") is None else message["context_budget_tokens"])
         os.environ["DMRI_VISION_ENABLED"] = "1" if vision else "0"
         os.environ["DMRI_CONTEXT_BUDGET_TOKENS"] = str(budget)
+        os.environ["DMRI_RESPONSE_LANGUAGE"] = language
         self.vision_enabled, self.context_budget_tokens = vision, budget
         if not vision:
-            from backend.image_observations import offload_history_images
-            offload_history_images(self.history)
-        return vision != previous_vision
+            self._revoke_view_sharing()
+        return vision != previous_vision or language_changed
 
     def _set_work_mode(self, value: object, *, refresh: bool = False) -> None:
         mode = normalize_work_mode(value)
@@ -1785,7 +2047,7 @@ class AgentServer:
             return {"type": "meta", "event": kind, "role": role, **payload}
         if kind in {"signal", "signal_process_info", "thread_exception", "stream_hang"}:
             return {"type": "meta", "event": kind, "role": role, **payload}
-        if kind in {"tool_call_approval", "tool_args_parse_error"}:
+        if kind in {"approval_mode", "view_consent", "tool_proposed", "tool_review", "tool_call_request", "tool_call_approval", "tool_args_parse_error"}:
             return {"type": "meta", "event": kind, "role": role, **payload}
         if kind == "history_restore":
             return {"type": "meta", "event": kind, "role": role, **payload}

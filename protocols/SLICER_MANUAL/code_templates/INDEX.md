@@ -1,5 +1,10 @@
 # Find the next reference
 
+The [main manual](../PROTOCOL.md) links directly to 39 built-in modules. For a
+single effect, use `slicer_manual(module="SegmentEditor", section="Islands")`.
+Use the following topics for scene operations and dependencies. Some older
+topics also discuss optional extensions. Check availability before use.
+
 Read one topic and necessary dependencies. Copy its literal `code_templates/...`
 path. Resources load with
 `load_protocol_resource(name="SLICER_MANUAL", relative_path=...)`.

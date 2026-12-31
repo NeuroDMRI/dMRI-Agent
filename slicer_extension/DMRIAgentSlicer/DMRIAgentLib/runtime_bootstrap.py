@@ -218,8 +218,8 @@ def probe_backend(base_url: str, _token: str = "") -> ProbeResult:
     if not isinstance(payload, dict) or payload.get("service") != "dmri-agent":
         return ProbeResult("conflict", "another application is using the backend port", payload)
     if not bool(payload.get("ok")):
-        return ProbeResult("conflict", "dMRI-Agent health check did not report ready", payload)
-    return ProbeResult("ready", "dMRI-Agent service is ready", payload)
+        return ProbeResult("conflict", "SlicerAgent health check did not report ready", payload)
+    return ProbeResult("ready", "SlicerAgent service is ready", payload)
 
 
 class SlicerRuntimeManager:
@@ -290,7 +290,7 @@ class SlicerRuntimeManager:
 
         app_dir = self.config.app_dir
         if app_dir is None:
-            raise RuntimeError("installed dMRI-Agent app directory is unavailable")
+            raise RuntimeError("installed SlicerAgent app directory is unavailable")
         app_text = str(app_dir)
         if app_text not in sys.path:
             sys.path.insert(0, app_text)
@@ -320,7 +320,7 @@ class SlicerRuntimeManager:
                 return
             self._stopping = False
             self._state = "checking"
-            self._message = "Checking the dMRI-Agent backend…"
+            self._message = "Checking the SlicerAgent backend…"
             self._thread = threading.Thread(
                 target=self.ensure_started,
                 daemon=True,
@@ -346,7 +346,7 @@ class SlicerRuntimeManager:
         if candidate == Path(candidate.anchor) or "\n" in str(candidate) or "\r" in str(candidate):
             raise ValueError("Choose a workspace folder other than the filesystem root, without line breaks.")
         if self.config.app_dir is not None and candidate.is_relative_to(self.config.app_dir):
-            raise ValueError("Choose a workspace outside the dMRI-Agent application folder.")
+            raise ValueError("Choose a workspace outside the SlicerAgent application folder.")
         with self._lock:
             self._save_workspace(candidate)
             self.config = replace(self.config, workspace=candidate)
@@ -396,7 +396,7 @@ class SlicerRuntimeManager:
         if self.config.app_dir is None:
             self._set_state(
                 "install_required",
-                "dMRI-Agent core installation was not found. Reinstall dMRI-Agent or set DMRI_AGENT_APP_DIR.",
+                "SlicerAgent core installation was not found. Reinstall SlicerAgent or set DMRI_AGENT_APP_DIR.",
             )
             return self.snapshot()
         # Settings may request a retry even while the shared service is ready.
@@ -415,7 +415,7 @@ class SlicerRuntimeManager:
                     return self.snapshot()
                 if self._lease is existing_lease:
                     self._state = "ready"
-                    self._message = "Shared dMRI-Agent backend is ready."
+                    self._message = "Shared SlicerAgent backend is ready."
                     return self.snapshot()
         broker_environment = dict(self.environ)
         broker_environment["MCP_SLICER_WEB_SERVER_URL"] = self.scene_url
@@ -471,7 +471,7 @@ class SlicerRuntimeManager:
                 "conflict",
                 "The shared backend is configured for Slicer scene access at "
                 f"{actual_scene_url or 'an unknown endpoint'}, but this Slicer requested "
-                f"{self.scene_url}. Close the other dMRI-Agent frontends and retry with "
+                f"{self.scene_url}. Close the other SlicerAgent frontends and retry with "
                 "the same scene port.",
             )
             return self.snapshot()
@@ -494,6 +494,9 @@ class SlicerRuntimeManager:
             lease_id,
             "slicer",
             token=token,
+            # A synchronous Slicer CLI may hold the embedded interpreter longer
+            # than the default lease, starving the background heartbeat.
+            ttl_seconds=120,
         )
         with self._lock:
             stopping = self._stopping
@@ -537,9 +540,9 @@ class SlicerRuntimeManager:
                 pass
         self._set_state(
             "ready",
-            "Shared dMRI-Agent backend is ready."
+            "Shared SlicerAgent backend is ready."
             if action != "external"
-            else "Connected to a compatible external dMRI-Agent backend.",
+            else "Connected to a compatible external SlicerAgent backend.",
         )
         return self.snapshot()
 
@@ -584,7 +587,7 @@ class SlicerRuntimeManager:
             )
         except (OSError, RuntimeError, ValueError) as exc:
             self._abandon_owned_start(broker, claim_id, None)
-            self._set_state("error", f"Could not start the dMRI-Agent backend: {exc}")
+            self._set_state("error", f"Could not start the SlicerAgent backend: {exc}")
             return None
 
         with self._lock:
@@ -596,7 +599,7 @@ class SlicerRuntimeManager:
             self._process = process
             self._token = token
             self._state = "starting"
-            self._message = "Starting the installed dMRI-Agent backend…"
+            self._message = "Starting the installed SlicerAgent backend…"
 
         deadline = time.monotonic() + self._startup_timeout
         last_message = "no response"
@@ -609,7 +612,7 @@ class SlicerRuntimeManager:
             if process.poll() is not None:
                 self._set_state(
                     "error",
-                    f"The dMRI-Agent backend exited during startup (code {process.returncode}).",
+                    f"The SlicerAgent backend exited during startup (code {process.returncode}).",
                 )
                 self._abandon_owned_start(broker, claim_id, process)
                 return None
@@ -654,7 +657,7 @@ class SlicerRuntimeManager:
     def _load_shared_lifecycle(self):
         app_dir = self.config.app_dir
         if app_dir is None:
-            raise RuntimeError("installed dMRI-Agent app directory is unavailable")
+            raise RuntimeError("installed SlicerAgent app directory is unavailable")
         app_text = str(app_dir)
         if app_text not in sys.path:
             sys.path.insert(0, app_text)

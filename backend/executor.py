@@ -43,7 +43,7 @@ from backend.context import (
     compress_history,
     is_context_window_error,
 )
-from backend.executor_approval import request_executor_tool_approval
+from backend.executor_approval import EXECUTOR_APPROVAL_DIR_ENV, request_executor_tool_approval
 from backend.prompt_processing import expand_at_file
 from backend.path_mapping import map_container_to_host
 from backend.prompt_cache import apply_prompt_cache_markers
@@ -985,9 +985,9 @@ def run_executor(
                 spec: ToolSpec,
             ) -> bool:
                 nonlocal rejected_tool_name
-                if not spec.dangerous:
+                if not spec.dangerous and not os.environ.get(EXECUTOR_APPROVAL_DIR_ENV):
                     return True
-                approved = request_executor_tool_approval(call_id, name, args)
+                approved = request_executor_tool_approval(call_id, name, args, dangerous=spec.dangerous)
                 if not approved:
                     rejected_tool_name = name
                 return approved

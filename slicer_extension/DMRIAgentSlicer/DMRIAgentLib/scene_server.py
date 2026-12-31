@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import inspect
+import json
 import os
 import socket
 import threading
@@ -20,6 +21,78 @@ _READ_ONLY_SCENE_PATHS = frozenset(
         b"/threeD",
     }
 )
+
+
+def _dwi_properties(node):
+    """Read typed metadata directly. Slicer's text parser cannot parse gradient arrays."""
+    import numpy as np
+    from vtk.util.numpy_support import vtk_to_numpy
+
+    image = node.GetImageData()
+    props = {
+        "ID": node.GetID(),
+        "ClassName": node.GetClassName(),
+        "Name": node.GetName(),
+        "ParentTransformNodeID": node.GetTransformNodeID(),
+        "Dimensions": list(image.GetDimensions()) if image else None,
+        "Spacing": list(node.GetSpacing()),
+        "Origin": list(node.GetOrigin()),
+        "Components": image.GetNumberOfScalarComponents() if image else 0,
+    }
+    gradients, bvals = node.GetDiffusionGradients(), node.GetBValues()
+    props["GradientCount"] = gradients.GetNumberOfTuples() if gradients else 0
+    if bvals and bvals.GetNumberOfTuples():
+        b = vtk_to_numpy(bvals).ravel()
+        if np.isfinite(b).all():
+            props["BaselineCountBelow100"] = int(np.sum(b < 100))
+            weighted = b[b >= 100]
+            if weighted.size:
+                props["DiffusionBValueRange"] = [float(weighted.min()), float(weighted.max())]
+    return props
+
+
+def _tract_metadata(node):
+    """Summarize live MRML links. Names and streamline counts do not imply provenance."""
+    def linked(owner, role, expected):
+        ref = owner.GetNodeReference("SlicerAgent." + role) if owner else None
+        return ref if ref and ref.IsA(expected) else None
+
+    def dwi_id(owner):
+        dwi = linked(owner, "dwi", "vtkMRMLDiffusionWeightedVolumeNode")
+        return dwi.GetID() if dwi else None
+
+    direct = dwi_id(node)
+    if node.IsA("vtkMRMLLabelMapVolumeNode"):
+        return {"dwi_id": direct} if direct else {}
+
+    source = linked(node, "source", "vtkMRMLFiberBundleNode")
+    mask = linked(node, "brainMask", "vtkMRMLLabelMapVolumeNode")
+    tract = node.GetAttribute("SlicerAgent.tract")
+    side = node.GetAttribute("SlicerAgent.side")
+    poly = node.GetPolyData()
+    info = {"lines": poly.GetNumberOfLines() if poly else 0, "kind": "unverified"}
+    # Keep an orphaned candidate identifiable after deleting its source node.
+    if source or tract or side or node.GetNodeReferenceID("SlicerAgent.source") or node.GetAttribute("SlicerAgent.selection"):
+        info["kind"] = "candidate"
+        if source:
+            info["source_id"] = source.GetID()
+        if tract and len(tract) <= 32 and tract.isascii() and tract.replace("-", "").isalnum():
+            info["bundle"] = tract
+        if side in ("left", "right", "both"):
+            info["side"] = side
+    elif direct:
+        info["kind"] = "whole_brain"
+
+    if mask:
+        info["reference_id"] = mask.GetID()
+    upstream, mask_dwi = dwi_id(source), dwi_id(mask)
+    if len({v for v in (direct, upstream, mask_dwi) if v}) > 1:
+        info["dwi_conflict"] = True
+        if info["kind"] == "whole_brain":
+            info["kind"] = "unverified"
+    elif direct or upstream:
+        info["dwi_id"] = direct or upstream
+    return info
 
 
 def capture_rendered_slice(request: bytes) -> tuple[bytes, bytes]:
@@ -80,6 +153,9 @@ class RevocableSceneAuthorization:
             raise ValueError("Slicer scene authorization token is invalid")
         self._token = token.encode("ascii")
         self._active = True
+        self.computer = None
+        self.computer_enabled = False
+        self.hybrid_enabled = False
         self._lock = threading.Lock()
 
     def permits(self, supplied_token: bytes) -> bool:
@@ -90,6 +166,9 @@ class RevocableSceneAuthorization:
         with self._lock:
             self._active = False
             self._token = b""
+            self.computer_enabled = False
+            self.hybrid_enabled = False
+            self.computer = None
 
 
 class AuthenticatedSlicerRequestHandler:
@@ -126,6 +205,11 @@ class AuthenticatedSlicerRequestHandler:
         if not self._authorization.permits(supplied_token):
             return None
         suffix = path[token_end:]
+        if suffix == b"/computer":
+            return suffix if (self._authorization.computer_enabled and method == "POST"
+                              and 0 < len(request_body) <= 4096) else None
+        if self._authorization.computer_enabled and not self._authorization.hybrid_enabled:
+            return None
         if suffix == b"/exec":
             return suffix if method == "POST" and bool(request_body) else None
         if suffix in _READ_ONLY_SCENE_PATHS:
@@ -152,8 +236,15 @@ class AuthenticatedSlicerRequestHandler:
             # The WebServer normally turns a zero-confidence request into 404.
             # Keep a defense-in-depth check in case it invokes us directly.
             raise RuntimeError("Slicer scene request was not authorized")
+        if suffix == b"/computer":
+            result = self._authorization.computer.handle(requestBody)
+            return b"application/json", json.dumps(result, allow_nan=False).encode("utf-8")
         parsed = urlparse(uri)
         delegated_uri = urlunparse(parsed._replace(path=b"/slicer" + suffix))
+        if suffix == b"/exec" and self._authorization.hybrid_enabled:
+            from .slicer_agent import bind
+            with bind(self._authorization.computer):
+                return self._delegate.handleRequest(method, delegated_uri, requestBody)
         return self._delegate.handleRequest(method, delegated_uri, requestBody)
 
 
@@ -245,6 +336,49 @@ class SceneServerController:
         self._message = f"Local scene access active on 127.0.0.1:{self.port}."
         return self.snapshot()
 
+    @property
+    def computer_enabled(self):
+        return bool(self._authorization and self._authorization.computer_enabled)
+
+    @property
+    def hybrid_enabled(self):
+        return bool(self._authorization and self._authorization.hybrid_enabled)
+
+    def set_computer_use(self, enabled, *, hybrid=False):
+        from .computer_use import SlicerComputer
+        auth = self._authorization
+        if auth is None:
+            raise RuntimeError("Start a Slicer session first.")
+        if enabled and auth.computer is None:
+            auth.computer = SlicerComputer()
+        if auth.computer is not None:
+            auth.computer.frame = None
+            auth.computer.growth = None
+        auth.computer_enabled = bool(enabled)
+        auth.hybrid_enabled = bool(enabled and hybrid)
+
+    def undo_draft(self):
+        auth = self._authorization
+        if not auth or not auth.computer or auth.computer.busy:
+            raise RuntimeError("No idle draft is available.")
+        return auth.computer.undo()
+
+    def target_preview(self, args):
+        if not self.computer_enabled or self._authorization.computer.busy:
+            raise RuntimeError("No idle Computer Use session.")
+        return self._authorization.computer.target_preview(args)
+
+    def growth_summary(self):
+        if self.computer_enabled and self._authorization.computer.growth:
+            return dict(self._authorization.computer.growth["stats"])
+        return {}
+
+    def can_undo_draft(self):
+        auth = self._authorization
+        return bool(auth and auth.computer_enabled and auth.computer and not auth.computer.busy
+                    and ((auth.computer.checkpoints and auth.computer._owned())
+                         or (auth.computer.ct.nodes and auth.computer.ct.owned())))
+
     def stop(self) -> SceneServerSnapshot:
         server = self._server
         authorization = self._authorization
@@ -298,6 +432,16 @@ class SceneServerController:
         if "logMessage" in parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
             options["logMessage"] = lambda *_args: None
         class RenderedSliceRequestHandler(SlicerRequestHandler):
+            def nodeProperties(self, node):
+                if node.IsA("vtkMRMLDiffusionWeightedVolumeNode"):
+                    return _dwi_properties(node)
+                props = super().nodeProperties(node)
+                if node.IsA("vtkMRMLFiberBundleNode") or node.IsA("vtkMRMLLabelMapVolumeNode"):
+                    # Slicer converts numeric-looking names to numbers during text parsing.
+                    props.update(ID=node.GetID(), Name=node.GetName(), ClassName=node.GetClassName(),
+                                 SlicerAgent=_tract_metadata(node))
+                return props
+
             def slice(self, request):
                 return capture_rendered_slice(request)
 

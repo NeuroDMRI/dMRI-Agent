@@ -94,6 +94,7 @@ def render_conversation(
     markdown: Callable[[str, str], str],
     *,
     working: bool = False,
+    chinese: bool = False,
     image_width: int = 280,
 ) -> str:
     """Group operations within a user turn, preserving event indices and full replies."""
@@ -131,7 +132,7 @@ def render_conversation(
                           '<p style="margin:0 0 6px;color:#94A3B8;font-size:12px;">You</p>'
                           f'<p style="margin:0;color:#DBEAFE;font-size:13px;font-weight:400;line-height:145%;">{body}</p></div>')
         else:
-            label, color = {"AGENT": ("dMRI-Agent", "#E2E8F0"), "PLAN": ("Plan", "#93C5FD"),
+            label, color = {"AGENT": ("SlicerAgent", "#E2E8F0"), "PLAN": ("Plan", "#93C5FD"),
                             "ERROR": ("Attention", "#FCA5A5")}.get(role, ("Notice", "#CBD5E1"))
             heading = "" if role == "AGENT" and agent_label_shown else (
                 f'<p style="margin:0 0 6px;color:{color};font-size:11px;font-weight:600;">{label}</p>'
@@ -140,7 +141,10 @@ def render_conversation(
                 agent_label_shown = True
             blocks.append(f'<a name="message-{index}"></a><div style="margin:8px 0 16px;">'
                           + heading + markdown(text, color) + '</div>')
-    return "".join(blocks) or ('<p style="margin:18px 6px 8px;color:#E2E8F0;font-size:15px;">'
-                               'What would you like to do with your data?</p>'
-                               '<p style="margin:0 6px;color:#94A3B8;font-size:13px;">'
-                               'Describe a task, or choose a file from Files.</p>')
+    if blocks:
+        return "".join(blocks)
+    title = "想在 Slicer 中完成什么任务？" if chinese else "What would you like to do in Slicer?"
+    hint = ("描述任务，或将文件、文件夹拖到这里插入路径。" if chinese else
+            "Describe a task or drop files and folders here to insert their paths.")
+    return (f'<p style="margin:18px 6px 8px;color:#E2E8F0;font-size:15px;">{title}</p>'
+            f'<p style="margin:0 6px;color:#94A3B8;font-size:13px;">{hint}</p>')

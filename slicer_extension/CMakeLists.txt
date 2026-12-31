@@ -4,7 +4,7 @@ project(DMRIAgent)
 
 set(EXTENSION_HOMEPAGE "https://github.com/NeuroDMRI/dMRI-Agent")
 set(EXTENSION_CONTRIBUTORS "Fan’s Lab, Wei Zhang, Chengjin Li, Guanlin Huang")
-set(EXTENSION_DESCRIPTION "3D Slicer frontend for dMRI-Agent through the shared HTTP/SSE service and a loopback scene API.")
+set(EXTENSION_DESCRIPTION "SlicerAgent: in-app Computer Use, reversible segmentation drafts and diffusion MRI workflows.")
 set(EXTENSION_ICONURL "https://www.slicer.org/")
 set(EXTENSION_SCREENSHOTURLS "NA")
 set(EXTENSION_DEPENDS "NA")

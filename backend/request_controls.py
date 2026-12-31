@@ -8,9 +8,19 @@ from backend.protocol_registry import iter_protocol_entries
 from backend.protocol_manager import PROTOCOL_ID_RE
 
 
-TurnMode = Literal["execute", "plan"]
+TurnMode = Literal["execute", "plan", "computer", "hybrid"]
 WorkMode = Literal["single", "multi"]
 MAX_SELECTED_PROTOCOLS = 8
+
+LANGUAGE_PROMPTS = {
+    "auto": "",
+    "zh-CN": "\n\n尽量使用中文回答。保留必要的模块名、工具名和参数名原文。",
+    "en": "\n\nPrefer English for replies. Preserve exact module, tool and parameter names.",
+}
+
+
+def language_prompt() -> str:
+    return LANGUAGE_PROMPTS.get(os.getenv("DMRI_RESPONSE_LANGUAGE", "auto"), "")
 
 
 def vision_enabled() -> bool:
@@ -46,6 +56,10 @@ def visual_settings_prompt() -> str:
 
 
 def normalize_turn_mode(value: object) -> TurnMode:
+    if str(value).strip().lower() == "hybrid":
+        return "hybrid"
+    if str(value).strip().lower() == "computer":
+        return "computer"
     return "plan" if str(value).strip().lower() == "plan" else "execute"
 
 

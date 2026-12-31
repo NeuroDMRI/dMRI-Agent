@@ -1,5 +1,7 @@
 import os
-from backend.request_controls import visual_settings_prompt
+from backend.request_controls import language_prompt, visual_settings_prompt
+from backend.slicer_manual import MANUAL_GUIDE
+from backend.project_paths import PROJECT_ROOT
 from backend.platform import IS_WINDOWS
 from pathlib import Path
 from typing import Optional, Tuple
@@ -11,8 +13,9 @@ RUNTIME_PROTOCOL_NAME = "Runtime Software Environment"
 
 BASE_SYSTEM_PROMPT = """You are a diffusion MRI (dMRI) processing assistant focused on reproducible neuroimaging workflows and Slicer assistance. Use the provided tools and follow the role-specific rules below.
 
-# Data Shadow Workspace (Required)
-- These directory rules apply to file-based processing. Explaining a module or adjusting a Slicer view does not require a dataset folder, shadow workspace or processing pipeline.
+# Data Shadow Workspace (required for file-based processing only)
+- For an existing Slicer scene, work on loaded MRML nodes. Scene operations, including DWI processing in Slicer, do not require filesystem discovery, a shadow workspace or an external pipeline.
+- A successful tool's explicit scene readback is already verification of the fields it checked. Report it directly when the task is complete. Query again only for missing evidence, changed state, conflicts or explicit user requests. Numeric checks do not establish anatomical accuracy.
 - Raw data: `{DATA_ROOT}` (the dataset folder provided in the request).
 - If the user/task/planner explicitly specifies `processed_root`, `code_root`, or `qc_root`, those explicit paths are binding and override any default path derivation.
 - Otherwise, processed outputs default to `<data_folder>_processed` (derived from the same dataset folder).
@@ -84,6 +87,17 @@ def _resolve_path_from_env(env_var: str) -> Tuple[bool, Optional[str]]:
     return False, str(path)
 
 
+def _case_library_guide() -> str:
+    # Trust only the shipped skill, independent of workspace or user-managed protocols.
+    path = PROJECT_ROOT / "protocols/SLICER_CASE_LIBRARY/code_templates/slicer-case-library/SKILL.md"
+    try:
+        skill = path.read_text(encoding="utf-8")
+    except OSError:
+        # Keep older source checkouts usable when updating components separately.
+        return "\nUse slicer_case_library for explicit local case requests only. Never auto-save.\n"
+    return "\n\n" + skill.split("\n---\n", 1)[-1].strip() + "\n"
+
+
 def get_system_prompt() -> str:
     disabled, custom_path = _resolve_path_from_env(os.getenv("DMRI_SYSTEM_MD", ""))
     if disabled:
@@ -99,7 +113,7 @@ def get_system_prompt() -> str:
         rendered = rendered.replace('Shell execution runs in a local runtime with standard shell features (pipes, redirects, `&&`) available.',
             'Shell execution uses native Windows PowerShell 5.1. Use PowerShell syntax; Bash, POSIX commands and `&&` are not assumed available.')
         rendered += "\n\n# Native Windows runtime\n- Slicer tools and Python resources run natively. Shell tools use Windows PowerShell 5.1, not Bash.\n- Linux/macOS shell templates and software are not automatically available. Check software_inventory and report missing platform prerequisites; never substitute another algorithm or silently translate a pipeline.\n- Paths may contain drive letters, spaces and Chinese characters. Pass argument arrays to subprocesses and use the supplied Agent Python.\n"
-    return rendered + visual_settings_prompt()
+    return rendered + MANUAL_GUIDE + _case_library_guide() + visual_settings_prompt() + language_prompt()
 
 
 USER_QUESTION_RULES = """
@@ -127,11 +141,11 @@ def get_main_system_prompt(work_mode: str = "multi") -> str:
         "- The protocol registry (id/name/description) is provided in the environment context.\n"
         "- If the user specifies a pipeline/protocol name, use that protocol.\n"
         "- Protocols have a metadata `type`: `pipeline` (main workflow) or `supplement` (auxiliary guidance).\n"
-        "- For data-processing workflows, activate exactly one `pipeline` protocol as the primary workflow. Explanation, interface and display tasks may use a supplement alone.\n"
+        "- For file-based data-processing workflows, activate exactly one `pipeline` protocol as the primary workflow. Explanation, interface and display tasks may use a supplement alone.\n"
         "- You may load `supplement` protocols for auxiliary guidance, but they do not define the main stage order.\n"
         "- When runtime/software setup matters, call `software_inventory(refresh=true)` first, then load `RUNTIME_LOCAL`; loading `RUNTIME_LOCAL` also forces a refresh so stale paths are never authoritative.\n"
         f"- You may load supplement protocol `{RUNTIME_PROTOCOL_ID}` (`{RUNTIME_PROTOCOL_NAME}`) for deployed software guidance.\n"
-        "- For real dMRI processing tasks, load both the selected pipeline protocol and supplement protocol "
+        "- For file-based dMRI processing tasks, load both the selected pipeline protocol and supplement protocol "
         f"`{RUNTIME_PROTOCOL_ID}` (`{RUNTIME_PROTOCOL_NAME}`) before direct execution or an Executor handoff.\n"
         "- Runtime/environment protocols describe access to installed tools. They never authorize replacing the algorithm required by the selected pipeline protocol.\n"
         "- If the user specifies a protocol, load it before inspection, planning, or execution. On the direct path, load its bundled resources when needed.\n"

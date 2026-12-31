@@ -16,6 +16,13 @@ from .service_client import AgentServiceClient, ServiceError
 from .session_lifecycle import detach_session, stop_session
 
 
+APPROVAL_MODE_COMMANDS = {
+    "auto": "auto_review_on",
+    "manual": "auto_approve_off",
+    "never": "auto_approve_on",
+}
+
+
 class ServiceSlicerLogic:
     def __init__(self):
         super().__init__()
@@ -23,6 +30,9 @@ class ServiceSlicerLogic:
         self.session = None
         self.runtime_manager = get_runtime_manager()
         self.scene_server = None
+        self.approval_mode = None
+        self._requested_approval_mode = "auto"
+        self.view_revocation_pending = False
 
     def service_client(self, api_base=None):
         return AgentServiceClient(
@@ -41,16 +51,41 @@ class ServiceSlicerLogic:
         workspace = str(self.runtime_manager.config.workspace or "")
         if not workspace:
             raise ServiceError("Choose a workspace in Settings before starting a task.")
+        approval_mode = kwargs.get("approval_mode")
+        if approval_mode is None:
+            # Keep explicit legacy boolean callers working with their old meaning.
+            approval_mode = "auto"
+            if "auto_approve_tools" in kwargs:
+                approval_mode = "never" if kwargs["auto_approve_tools"] else "manual"
+        if approval_mode not in APPROVAL_MODE_COMMANDS:
+            raise ServiceError(f"Unknown approval mode: {approval_mode}")
         self.client = self.service_client(api_base)
+        self.approval_mode = None
         self.session = self.client.create_session(
             workspace=workspace,
             profile_id=kwargs.get("profile_id") or llm_mode or None,
-            auto_approve_tools=bool(kwargs.get("auto_approve_tools", False)),
+            auto_approve_tools=False,
             work_mode=kwargs.get("work_mode", "single"),
             supports_user_input=True,
             vision_enabled=kwargs.get("vision_enabled", True),
             context_budget_tokens=kwargs.get("context_budget_tokens", 0),
         )
+        try:
+            self.set_approval_mode(approval_mode)
+        except ServiceError:
+            if self.session.reused:
+                self.detach()
+            else:
+                self.shutdown()
+            raise
+        self.view_revocation_pending = False
+        if self.session.reused:
+            # A newly attached frontend cannot know whether the previous one
+            # revoked sharing unsuccessfully. Request fresh consent for views.
+            try:
+                self.revoke_view_sharing()
+            except ServiceError:
+                pass  # Text and code remain available; visual access will retry.
         try:
             self.scene_server = SceneServerController(
                 port=self.runtime_manager.config.scene_port
@@ -73,11 +108,20 @@ class ServiceSlicerLogic:
         self._require_session()
         self.client.start_stream(self.session.session_id, on_event, on_error)
 
-    def send_message(self, text, mode="execute", protocol_ids=None, work_mode=None, vision_enabled=None, context_budget_tokens=None):
+    def send_message(self, text, mode="execute", protocol_ids=None, work_mode=None, vision_enabled=None, context_budget_tokens=None, response_language="auto", approval_mode=None):
         self._require_session()
+        if self.view_revocation_pending:
+            if mode in {"computer", "hybrid"}:
+                raise ServiceError("View sharing revocation is unconfirmed. Reconfirm before enabling visual access.")
+            vision_enabled = False
+        requested = self._requested_approval_mode if approval_mode is None else approval_mode
+        if self.approval_mode != requested:
+            # A failed/uncertain mode update must be retried before work is sent.
+            self.set_approval_mode(requested)
         result = self.client.send_message(
             self.session.session_id, text, mode=mode, protocol_ids=protocol_ids, work_mode=work_mode,
             vision_enabled=vision_enabled, context_budget_tokens=context_budget_tokens,
+            response_language=response_language,
         )
         if work_mode is not None:
             self.session.work_mode = work_mode
@@ -91,11 +135,38 @@ class ServiceSlicerLogic:
         self._require_session()
         return self.client.send_command(self.session.session_id, "cancel")
 
-    def set_auto_approve(self, enabled):
+    def revoke_view_sharing(self):
+        self.view_revocation_pending = self.session is not None
+        if self.scene_server is not None:
+            self.scene_server.set_computer_use(False)
+        if self.session is None:
+            return
         self._require_session()
-        return self.client.send_command(
-            self.session.session_id, "auto_approve_on" if enabled else "auto_approve_off"
-        )
+        result = self.client.send_command(self.session.session_id, "revoke_view_sharing")
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            raise ServiceError("The local service did not acknowledge revoking view sharing.")
+        self.view_revocation_pending = False
+
+    def configure_scene_access(self, visual):
+        self._require_session()
+        if visual and self.view_revocation_pending:
+            self.revoke_view_sharing()
+        self.scene_server.set_computer_use(visual, hybrid=visual)
+
+    def set_approval_mode(self, mode):
+        self._require_session()
+        if mode not in APPROVAL_MODE_COMMANDS:
+            raise ServiceError(f"Unknown approval mode: {mode}")
+        self._requested_approval_mode = mode
+        self.approval_mode = None
+        try:
+            result = self.client.send_command(self.session.session_id, APPROVAL_MODE_COMMANDS[mode])
+        except ServiceError as exc:
+            raise ServiceError(f"Could not synchronize the approval mode: {exc}", status_code=exc.status_code) from exc
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            raise ServiceError("The local service did not confirm the approval mode.")
+        self.approval_mode = mode
+        return result
 
     def respond_to_approval(self, pending, approved):
         self._require_session()
@@ -121,6 +192,9 @@ class ServiceSlicerLogic:
         self.scene_server = None
         self.client = None
         self.session = None
+        self.approval_mode = None
+        self._requested_approval_mode = "auto"
+        self.view_revocation_pending = False
 
     def _require_session(self):
         if self.client is None or self.session is None:
@@ -155,8 +229,6 @@ class ServiceWidgetMixin:
         if workspace is not None:
             os.environ["MRI_AGENT_WORKSPACE"] = str(workspace)
             os.environ["MRI_AGENT_FILE_ROOTS"] = str(workspace)
-            self.refresh_workspace_roots()
-            self.refresh_workspace_tree()
         slicer.app.connect("aboutToQuit()", self.logic.detach)
         self.api_base_edit.text = self.runtime_manager.base_url
         self.settings_button = qt.QToolButton()
@@ -341,36 +413,11 @@ class ServiceWidgetMixin:
             return
         dialog = qt.QDialog(slicer.util.mainWindow())
         self._settings_dialog = dialog
-        dialog.setWindowTitle("dMRI-Agent Settings")
-        dialog.setMinimumWidth(520)
-        dialog.setStyleSheet("""
-            QDialog { background:#161E2B; }
-            QLabel { color:#CBD5E1; font-weight:400; }
-            QCheckBox { color:#E2E8F0; spacing:8px; }
-            QLineEdit, QComboBox {
-              background:#0F172A; color:#E2E8F0; border:1px solid #475569;
-              border-radius:5px; padding:6px;
-            }
-            QPushButton {
-              background:#243044; color:#CBD5E1; border:1px solid #475569;
-              border-radius:5px; padding:7px 12px;
-            }
-            QPushButton:hover { border-color:#60A5FA; }
-            QPushButton#SaveModelSettings { background:#2563EB; color:white; border:none; }
-            QPushButton:disabled, QPushButton#SaveModelSettings:disabled { background:#263247; color:#94A3B8; }
-        """)
-        layout = qt.QFormLayout(dialog)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setHorizontalSpacing(14)
-        layout.setVerticalSpacing(12)
-        layout.setFieldGrowthPolicy(qt.QFormLayout.AllNonFixedFieldsGrow)
+        dialog.setWindowTitle("SlicerAgent Settings")
+        from .window_chrome import Preferences
         self.settings_workspace_edit = qt.QLineEdit(str(self.runtime_manager.config.workspace or ""))
         self.settings_workspace_choose_button = qt.QPushButton("Choose...")
-        row = qt.QHBoxLayout()
-        row.setSpacing(8)
-        row.addWidget(self.settings_workspace_edit)
-        row.addWidget(self.settings_workspace_choose_button)
-        layout.addRow("Workspace", row)
+        self.settings_workspace_edit.setCursorPosition(0)
         def choose_workspace(*_args):
             path = qt.QFileDialog.getExistingDirectory(dialog, "Choose workspace", str(Path.home()))
             if path:
@@ -380,7 +427,6 @@ class ServiceWidgetMixin:
                     self.settings_status_label.text = str(exc)
         self.settings_workspace_choose_button.connect("clicked(bool)", choose_workspace)
         self.settings_profile_label = qt.QLabel(self.llm_mode_combo.currentText)
-        layout.addRow("Provider", self.settings_profile_label)
         self.settings_model_edit = qt.QComboBox()
         self.settings_model_edit.setEditable(True)
         self.settings_model_edit.setInsertPolicy(qt.QComboBox.NoInsert)
@@ -394,15 +440,9 @@ class ServiceWidgetMixin:
         self.settings_fetch_models_button.setObjectName("DMRIFetchModelsButton")
         self.settings_fetch_models_button.setToolTip("Fetch models using the entered API key, or the saved key when left blank.")
         self.settings_fetch_models_button.connect("clicked(bool)", self._fetch_settings_models)
-        row = qt.QHBoxLayout()
-        row.setSpacing(8)
-        row.addWidget(self.settings_model_edit)
-        row.addWidget(self.settings_fetch_models_button)
-        layout.addRow("Model name", row)
         self.settings_api_key_edit = qt.QLineEdit()
         self.settings_api_key_edit.setEchoMode(qt.QLineEdit.Password)
         self.settings_api_key_edit.setPlaceholderText("Leave blank to keep the saved key")
-        layout.addRow("API key", self.settings_api_key_edit)
         self.settings_work_mode_combo = qt.QComboBox()
         self.settings_work_mode_combo.setAccessibleName("Work mode")
         self.settings_work_mode_combo.addItem("Single role — direct Slicer assistance", "single")
@@ -412,15 +452,23 @@ class ServiceWidgetMixin:
             "currentIndexChanged(int)",
             lambda index: self._on_work_mode_selected(str(self.settings_work_mode_combo.itemData(index))),
         )
-        layout.addRow("Work mode", self.settings_work_mode_combo)
+        self.settings_language_combo = qt.QComboBox()
+        self.settings_language_combo.setObjectName("SlicerAgentLanguage")
+        self.settings_language_combo.setAccessibleName("Reply language / 回复语言")
+        for label, code in (("Auto / 跟随提问语言", "auto"), ("简体中文", "zh-CN"), ("English", "en")):
+            self.settings_language_combo.addItem(label, code)
+        self.settings_language_combo.setCurrentIndex(self.settings_language_combo.findData(self._response_language))
+        self.settings_language_combo.setToolTip("Applies to the next message. 选择后自动保存，从下一条消息生效。")
+        self.settings_language_combo.connect("currentIndexChanged(int)", self._language_changed)
         self.settings_vision_box = qt.QCheckBox("Enable visual inspection")
         self.settings_vision_box.setObjectName("DMRIVisionEnabled")
         self.settings_vision_box.setChecked(self._vision_enabled)
         self.settings_vision_box.setToolTip(
-            "Allow images to be sent to the selected model. Turn off to reduce token use; saving screenshots remains available."
+            "Enable visual tools when the selected model supports images. Image sharing requires separate consent. Turning this off revokes sharing."
         )
         self.settings_vision_box.connect("toggled(bool)", self._on_vision_selected)
-        layout.addRow("Vision", self.settings_vision_box)
+        self.settings_vision_note = qt.QLabel()
+        self.settings_vision_note.setWordWrap(True)
         self.settings_context_combo = qt.QComboBox()
         self.settings_context_combo.setObjectName("DMRIContextBudget")
         self.settings_context_combo.setAccessibleName("Context length")
@@ -435,19 +483,9 @@ class ServiceWidgetMixin:
             "currentIndexChanged(int)",
             lambda index: self._on_context_budget_selected(int(self.settings_context_combo.itemData(index))),
         )
-        layout.addRow("Context length", self.settings_context_combo)
-        context_note = qt.QLabel("Smaller values summarize older messages sooner. Capped by the model's limit.")
-        context_note.setWordWrap(True)
-        context_note.setStyleSheet("color:#94A3B8;font-size:11px;")
-        layout.addRow("", context_note)
-        mode_note = qt.QLabel("Chat options save automatically and apply to your next message. Your conversation is kept.")
-        mode_note.setWordWrap(True)
-        mode_note.setStyleSheet("color:#94A3B8;font-size:11px;")
-        layout.addRow("", mode_note)
         self.settings_status_label = qt.QLabel("")
         self.settings_status_label.setWordWrap(True)
         self.settings_status_label.setMinimumHeight(self.settings_status_label.fontMetrics().lineSpacing() * 2)
-        layout.addRow(self.settings_status_label)
         self.settings_save_button = qt.QPushButton("Save && Test")
         self.settings_save_button.setObjectName("SaveModelSettings")
         self.settings_save_button.connect("clicked(bool)", self._save_service_settings)
@@ -458,12 +496,38 @@ class ServiceWidgetMixin:
             self.settings_model_edit.setEnabled(False)
             self.settings_fetch_models_button.setEnabled(False)
             self.settings_status_label.text = f"Testing {self._settings_test_label} connection…"
-        actions = qt.QHBoxLayout()
-        actions.addStretch(1)
-        actions.addWidget(self.settings_save_button)
-        layout.addRow(actions)
+        self.settings_credits = qt.QLabel()
+        self.settings_credits.setObjectName("SlicerAgentCredits")
+        self.settings_credits.setWordWrap(True)
+        self.settings_credits.setTextFormat(qt.Qt.PlainText)
+        self._preferences = Preferences(self, dialog)
         dialog.connect("finished(int)", self._close_service_settings)
+        self._translate_settings()
         dialog.show()
+
+    def _translate_settings(self):
+        dialog = getattr(self, "_settings_dialog", None)
+        if not dialog:
+            return
+        zh = self._response_language == "zh-CN"
+        dialog.setWindowTitle("SlicerAgent 设置" if zh else "SlicerAgent Settings")
+        self.settings_credits.setText(
+            "Fan’s Lab 开发\n主要贡献者为 Wei Zhang、Chengjin Li 和 Guanlin Huang。" if zh else
+            "Developed by Fan’s Lab\nWei Zhang, Chengjin Li and Guanlin Huang"
+        )
+        self.settings_workspace_choose_button.setText("选择…" if zh else "Choose...")
+        self.settings_fetch_models_button.setText("获取模型列表" if zh else "Get model list")
+        self.settings_api_key_edit.setPlaceholderText("留空以保留已保存的密钥" if zh else "Leave blank to keep the saved key")
+        self.settings_work_mode_combo.setItemText(0,"单角色 · 直接操作 Slicer" if zh else "Single role — direct Slicer assistance")
+        self.settings_work_mode_combo.setItemText(1,"多角色 · 分配处理阶段" if zh else "Multi role — delegate processing stages")
+        self.settings_vision_box.setText("启用图像查看" if zh else "Enable visual inspection")
+        self.settings_vision_box.setToolTip("所选模型支持图像时启用图形工具。共享图像须单独确认，关闭即撤回共享。" if zh else
+                                             "Enable visual tools when the selected model supports images. Image sharing requires separate consent. Turning this off revokes sharing.")
+        self.settings_vision_note.setText("Slicer Python、Shell 和文件操作仍可按所选审批模式修改场景及文件，草稿撤销不覆盖这些更改。" if zh else
+                                         "Slicer Python, shell and file tools remain available under the selected approval mode. They may modify the scene or files beyond draft undo.")
+        self._preferences.translate(zh)
+        self.settings_context_combo.setItemText(0,"自动" if zh else "Automatic")
+        self.settings_save_button.setText("保存并测试" if zh else "Save && Test")
 
     def _fill_settings_model(self, profile_id):
         self._settings_catalog_job = None
@@ -576,10 +640,13 @@ class ServiceWidgetMixin:
         return workspace
 
     def _close_service_settings(self, *_args):
+        self._preferences = None
+        self._settings_dialog.deleteLater()
         self._settings_catalog_job = None
         self.settings_api_key_edit.clear()
         self._settings_dialog = None
         self.settings_work_mode_combo = None
+        self.settings_language_combo = None
         self.settings_vision_box = None
         self.settings_context_combo = None
 
